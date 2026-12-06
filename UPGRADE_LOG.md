@@ -212,6 +212,58 @@ Fork (`origin`): `https://github.com/BrutalDesu/meetube.git`
 - **Live Tablet Verification (`W8J7XOX8YH9PLZFE`, `OPD2203`, `arm64-v8a`, Android 16)**:
   - Installed `mobile-stmobile-arm64-v8a-debug.apk` as `io.brutal.tunedac`; verified cold start, lazy `GreetingOverlay` inflation in `dumpsys activity top`, `Performance Mode (Solid UI & Reduce Blurs)` switch checked `true` by default in `General → Performance`, live video playback with `AUDIO_FORMAT_PCM_FLOAT` (`48000 Hz`) in `AudioFlinger`, `MeeTuneActivity` navigation, `/proc/<pid>/maps` (`PID 17036` & `PID 19621`) confirming `/data/app/.../lib/arm64/libmeetube_dsp.so` loaded cleanly with zero `FATAL EXCEPTION`, `UnsatisfiedLinkError`, `dlopen`, or 16 KB alignment warnings, and background Home transition (`input keyevent 3`).
 
+## 14. Dual-Deck Rust Audio Engine, Beatmatched DJ Auto-Mix, Audiophile DSP, Media3 1.11.1 & Offline Addon Cache
+
+### 1. Manual Blur & UI Controls Restored (`0b383e84`)
+- Removed the temporary Performance Mode toggle so all upstream manual UI/blur controls remain under explicit user control (`MeeTunePlayerSkin`, `MeeTuneSettings`, appearance sheets), while retaining native Rust spectrum analysis (`spectrum.rs`) and idle DSP gating (`DspLifecycle`).
+
+### 2. Real Dual-Deck Rust Audio Engine (`AAudio` Float32 + `Symphonia`) (`b91d34c6`)
+- Expanded `rust/meetube_dsp` (`libmeetube_dsp.so`) into a real-time dual-deck native playback engine (`engine.rs`, `DualDeckEngine`, `EngineCore`):
+  - **Native `AAudio` Output (`aaudio.rs`)**: Dynamic `dlopen("libaaudio.so")` FFI driving `AAUDIO_FORMAT_PCM_FLOAT` with low-latency performance mode and automatic stream recovery across headphone/USB DAC hotplug disconnects (`AAUDIO_ERROR_DISCONNECTED`).
+  - **Lock-Free SPSC Ring Buffers & Fractional Varispeed Resampling (`ringbuf.rs`)**: Zero-heap-allocation real-time audio callback (`render_block_f32_internal`) mixing `DeckA` and `DeckB` in `f64`.
+  - **Pure Rust Decoder & DASH Feeder (`symphonia_decoder.rs`)**: Native `symphonia` (`0.5.4`) decoding for local files (`local:`) and external HTTP/offline `addon://` Hi-Res streams (`FLAC`, `WAV`, `MP3`, `Ogg/Vorbis`, `ALAC/AAC`), plus YouTube DASH float-PCM feeding via [`RustFeederAudioSink.java`](mobile/src/stmobile/java/com/newtube/mobile/player/RustFeederAudioSink.java) bridged through [`RustAudioEngine.java`](mobile/src/stmobile/java/com/newtube/mobile/dsp/RustAudioEngine.java).
+  - **Pipeline Integration**: Wired `MeeTune.rustAudioEngine` (default `true`), `MeeTuneSettings` toggle (`Rust Native Audio Engine (AAudio)`), `AudioPathMonitor` (`Rust Engine • AAudio Float`), `Media3PlayerInitializer`, `Media3PlayerController`, `MobilePlaybackService`, `MeeTuneEq`, `MeeTuneSpatial`, `HeadphoneEq`, and `AudioEffects` (preserving API 34+ USB Bit-Perfect `AudioTrack` fallback and synced Media3 video playback).
+
+### 3. Beatmatched DJ Auto-Mix Mode & Standby Pre-Buffering (`115a82d9`)
+- Added [`automix.rs`](rust/meetube_dsp/src/automix.rs) implementing a 64-bit 4th-order Linkwitz-Riley 3-band DJ isolator (`ThreeBandCrossover`, `250 Hz` / `3500 Hz`), beat-grid tempo matching (`plan_beatmatch`, ±8% pitch-safe varispeed cap, automatic fallback to `SmoothCrossfade` on incompatible tempos), bar-boundary bass swap (`MixProgress`), and leading/trailing dead-silence trimming.
+- Updated `MeeTune` (`MIX_MODE_GAPLESS = 0`, `MIX_MODE_SMOOTH = 1`, `MIX_MODE_SMART_DJ = 2`, `mixWindowSeconds` `4..16` s), [`MeeTuneSettings.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/meetune/MeeTuneSettings.java) (Mix Mode chooser dialog, 4–16 s Mix window slider, `Mix Next` trigger), [`meetune_player.xml`](mobile/src/stmobile/res/layout/meetune_player.xml) (`meetune_player_automix_bar`, `meetune_player_automix_badge`, `meetune_player_mix_next`), [`MeeTunePlayerSkin.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/playback/MeeTunePlayerSkin.java), [`MeeTuneCrossfade.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/playback/MeeTuneCrossfade.java) (standby deck ~20s pre-buffering and Rust handoff adoption), and `Media3PlayerController` (`adoptRustStandbyHandoff`).
+
+### 4. Audiophile Rust DSP Stages & Per-Device Auto-Profiles (`46c0e3d2`)
+- Extended the `f64` master DSP chain inside `MasterDspState`:
+  1. **Headphone EQ (AutoEq)** (`eq.rs`, `step_frame` / `process_sample_f64_raw`).
+  2. **User 10-Band Parametric EQ** (`eq.rs`).
+  3. **BS2B Headphone Crossfeed (`bs2b.rs`)**: `Off`, `Chu Moy` (`700 Hz`, `4.5 dB`), and `Jan Meier` (`650 Hz`, `9.5 dB`) bilinear filters with unity mono DC sum.
+  4. **Partitioned Uniform Overlap-Save `.wav` IR Convolver (`convolver.rs`)**: Pre-allocated frequency delay lines supporting zero-alloc real-time convolution (`load_wav_bytes`, wet/dry mix, `clear_ir`).
+  5. **MIT KEMAR HRTF Spatializer** (`spatial.rs`, `process_stereo_f64`).
+  6. **ITU-R BS.1770 K-Weighted LUFS + True-Peak Normalizer (`lufs.rs`)**: `-70 dBFS` silence gating and `-1.0 dBTP` ceiling before soft limiter (`-14 / -16 / -18 LUFS` selectable targets).
+- Added [`DeviceAudioProfileManager.java`](mobile/src/stmobile/java/com/newtube/mobile/dsp/DeviceAudioProfileManager.java) (`AudioDeviceCallback` routing optimal sample rates to USB DAC / Wired / Bluetooth / Built-in Speaker and auto-saving/restoring full PEQ, AutoEq, Spatial, BS2B, LUFS, and IR snapshots per device), wired in [`MobileMainApplication.java`](mobile/src/stmobile/java/com/newtube/mobile/MobileMainApplication.java) and [`MeeTuneSettings.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/meetune/MeeTuneSettings.java).
+
+### 5. Media3 `1.11.1` Upgrade, 4K/8K Video Tuning & Stats HUD (`3e8765d3`)
+- Upgraded `ext.media3Version` to **`1.11.1`** across root, `mobile`, `doubletapplayerview-media3`, and `sabr-media3` (zero submodule edits), updating `SabrMediaSource.java` (`DummyTrackOutput` -> `DiscardingTrackOutput`), `RustFeederAudioSink.java` & `MeeTuneBitPerfect.java` (`ForwardingAudioSink.configure(AudioSinkConfig)`), and `Media3PreloadSampleHandoffTest.java` (`TrackSelector.init` lambda & `BaseMediaSource.prepareSource(caller, PlayerId, BandwidthMeter)`).
+- Tuned [`Media3PlayerInitializer.java`](mobile/src/stmobile/java/com/newtube/mobile/player/Media3PlayerInitializer.java) (hardware-first `MediaCodecSelector` with `VideoCapabilities` check + manual 8K override preserved, `forceEnableMediaCodecAsynchronousQueueing()`, bumped `HIGH` 90 s / 256 MB and `HIGHEST` 320 MB buffer headroom).
+- Tuned [`MobilePlaybackActivity.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/playback/MobilePlaybackActivity.java) (`SurfaceView` default video surface with `TextureView` fallback toggle in `PlayerPages`, `mPlayer.setScrubbingModeEnabled(true/false)` during scrub drags) and [`Media3DebugInfoManager.java`](mobile/src/stmobile/java/com/newtube/mobile/player/Media3DebugInfoManager.java) (`engine: Media3 1.11.1`, `decoder: [HW]/[SW]`, `surface`, `audio path`, `dropped/rendered`).
+
+### 6. Native `lofty` Scanner, `LRCLIB` External Sync Lyrics & Offline Addon Cache (`f891e964`)
+- Created [`scanner.rs`](rust/meetube_dsp/src/scanner.rs) (`lofty 0.26.0` recursive folder scan, single-file inspection, embedded lyrics & artwork extraction, JSON serializer) exported via JNI (`nativeScanLibraryFolder`, `nativeInspectAudioFile`, `nativeExtractAudioArtwork`) into [`MeeTuneLocal.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/meetune/MeeTuneLocal.java).
+- Upgraded [`Lyrics.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/playback/Lyrics.java) (`public final class Lyrics`, exact `lrclib.net/api/get` lookup before `/api/search`, `fetchRawLrcForMetadata`, `fetchExternal` / `findExternalSync` supporting embedded `lofty` tags + cached `.lrc` + `LRCLIB` for `local:` and `addon://` tracks).
+- Created [`AddonOfflineCache.java`](mobile/src/stmobile/java/com/newtube/mobile/addons/AddonOfflineCache.java) for persistent offline `addon://` Hi-Res tracks + `.json` metadata + cached `.lrc` lyrics, checked first in `AddonRegistry.resolveTrackStream(...)` and exposed in `MeeTuneSongMenu` (offline track & album downloads) and `AddonSettingsUi`.
+
+### 7. Final Build, Native ELF 16 KB, Test & Tablet Verification (`38dd83c2`)
+- **Binary Artifacts & 16 KB ELF `PT_LOAD` Alignment** (`llvm-readelf -l`, NDK `28.0.13004108`, `[profile.release]` `opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`, `strip=true`, `symphonia` + `lofty` + `rustfft` + `aaudio`):
+  - `libmeetube_dsp.so`: `arm64-v8a` `3,058,632` B (`0x4000`), `x86_64` `4,317,576` B (`0x4000`), `armeabi-v7a` `2,169,008` B (`0x1000`), `x86` `3,560,296` B (`0x1000`).
+  - Release APKs (R8 Full Mode + `shrinkResources true`): `TuneDAC_3.7.0_arm64-v8a.apk` `28,038,101` B (`26.74 MB`), `TuneDAC_3.7.0_armeabi-v7a.apk` `25,805,249` B, `TuneDAC_3.7.0_x86.apk` `28,569,405` B, `TuneDAC_3.7.0_universal.apk` `41,505,627` B.
+- **Test & Lint Suites (Post-Final Code Edit)**:
+  - `cargo test --locked --manifest-path rust/meetube_dsp/Cargo.toml`: **18 passed, 0 failed, 0 ignored**, zero compiler warnings (added `dual_deck_engine_mixes_and_completes_smooth_handoff`, `automix_crossover_unity_and_beatmatch_planning`, `lufs_normalizer_attenuates_hot_signal_and_gates_silence`, `bs2b_crossfeed_is_passive_at_dc_and_shapes_stereo`, `ir_convolver_loads_wav_respects_wet_mix_and_clear`, `scanner_reads_wav_properties_and_scans_folder_cleanly`).
+  - `:common:testDebugUnitTest`: **46 suites, 340 tests passed, 0 failed, 0 skipped**.
+  - `:youtubeapi:testDebugUnitTest --tests "*WebSessionTest*" --tests "*JsonPath*"`: **3 suites, 21 tests total (20 passed, 0 failed, 1 pre-existing skipped)**.
+  - `:mobile:testStmobileDebugUnitTest` (16 targeted suites including new `AddonOfflineCacheTest` and `TuneDacMixAndDspTest`, plus updated `Media3PreloadSampleHandoffTest`): **16 suites, 65 tests passed, 0 failed, 0 skipped**.
+  - `:mobile:lintStmobileDebug -PtranslationLint`, `:mobile:assembleStmobileDebug`, and `:mobile:assembleStmobileRelease`: **all passed**.
+- **Live Tablet Verification (`W8J7XOX8YH9PLZFE`, OnePlus Pad `OPD2203`, `arm64-v8a`, Android 16)**:
+  - Installed `mobile-stmobile-arm64-v8a-debug.apk` as `io.brutal.tunedac` (`PID 22179`); verified `/proc/22179/maps` loaded `/data/app/.../lib/arm64/libmeetube_dsp.so` alongside `/system/lib64/libaaudio.so`, `libaaudio_internal.so`, and `aaudio-aidl-cpp.so`.
+  - Verified live Stats for Nerds video HUD (`engine: Media3 1.11.1`, `decoder: [HW] c2.mtk.vp9.decoder`, `surface: SurfaceView (HW Overlay)`, `audio path: Opus • 48 kHz • 16-bit → Rust DSP`, `dropped/rendered: 1/2427`).
+  - Verified MeeTune live playback via `AudioFlinger` FastMixer (`Type=F2`, `Client=22179/10303`, `Format=00000005 AUDIO_FORMAT_PCM_FLOAT`, `SRate=48000`, `5.33 ms` mixPeriod) and `MeeTune Equalizer` badge (`OPUS • 48 kHz • 32-bit → Rust Engine • AAudio Float`), `Sound and playback` UI (all new toggles visible), switched `Mix mode` -> `Smart DJ Mix` (`8 s`), verified `Mix Next` and end-of-track automatic Smart DJ Mix transitions (`Cry For Me` -> `Run Free` -> `UNETHICAL`), with zero `FATAL EXCEPTION`, `AndroidRuntime`, `UnsatisfiedLinkError`, or `dlopen` errors.
+
+
 
 
 
