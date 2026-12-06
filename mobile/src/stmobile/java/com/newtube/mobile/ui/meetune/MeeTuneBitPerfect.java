@@ -38,9 +38,7 @@ public final class MeeTuneBitPerfect {
     private static final String TAG = "MeeTuneBitPerfect";
     private static final String KEY_BIT_PERFECT = "bit_perfect";
     private static final String KEY_USB_HIGH_MIXER = "usb_preferred_mixer";
-    private static final AudioAttributes MEDIA = new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA).build();
-
+    private static volatile @Nullable AudioAttributes sMediaAttributes;
     @Nullable
     private static AudioDeviceInfo sRequested;
     private static volatile boolean sBitPerfectEngaged;
@@ -48,12 +46,21 @@ public final class MeeTuneBitPerfect {
     private MeeTuneBitPerfect() {
     }
 
+    private static AudioAttributes mediaAttributes() {
+        AudioAttributes cached = sMediaAttributes;
+        if (cached == null) {
+            cached = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build();
+            sMediaAttributes = cached;
+        }
+        return cached;
+    }
+
     public static boolean supported() {
         return Build.VERSION.SDK_INT >= 34;
     }
 
-    public static boolean isEnabled(Context context) {
-        return supported() && MeeTune.prefs(context).getBoolean(KEY_BIT_PERFECT, false);
+    public static boolean isEnabled(@Nullable Context context) {
+        return context != null && supported() && MeeTune.prefs(context).getBoolean(KEY_BIT_PERFECT, false);
     }
 
     public static void setEnabled(Context context, boolean enabled) {
@@ -70,8 +77,9 @@ public final class MeeTuneBitPerfect {
         }
     }
 
-    public static boolean isPreferredMixerEnabled(Context context) {
-        return supported()
+    public static boolean isPreferredMixerEnabled(@Nullable Context context) {
+        return context != null
+                && supported()
                 && !isEnabled(context)
                 && MeeTune.prefs(context).getBoolean(KEY_USB_HIGH_MIXER, false);
     }
@@ -206,7 +214,7 @@ public final class MeeTuneBitPerfect {
                     break;
                 }
             }
-            if (match != null && audio.setPreferredMixerAttributes(MEDIA, dac, match)) {
+            if (match != null && audio.setPreferredMixerAttributes(mediaAttributes(), dac, match)) {
                 sRequested = dac;
                 sBitPerfectEngaged = true;
                 Log.i(TAG, "bit-perfect " + format.sampleRate + "Hz enc=" + format.pcmEncoding + " -> " + dac.getProductName());
@@ -245,7 +253,7 @@ public final class MeeTuneBitPerfect {
                 best = mixer;
             }
         }
-        if (best != null && audio.setPreferredMixerAttributes(MEDIA, dac, best)) {
+        if (best != null && audio.setPreferredMixerAttributes(mediaAttributes(), dac, best)) {
             sRequested = dac;
             Log.i(TAG, "preferred USB mixer " + best.getFormat().getSampleRate() + "Hz enc="
                     + best.getFormat().getEncoding() + " -> " + dac.getProductName());
@@ -261,7 +269,7 @@ public final class MeeTuneBitPerfect {
             try {
                 AudioManager audio = context.getSystemService(AudioManager.class);
                 if (audio != null) {
-                    audio.clearPreferredMixerAttributes(MEDIA, sRequested);
+                    audio.clearPreferredMixerAttributes(mediaAttributes(), sRequested);
                 }
             } catch (RuntimeException e) {
                 Log.w(TAG, "clear failed: " + e);

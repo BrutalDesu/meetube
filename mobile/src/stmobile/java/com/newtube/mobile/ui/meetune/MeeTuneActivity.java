@@ -519,6 +519,7 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
                 mAdapter.setRows(empty);
                 message(getString(R.string.meetune_search_empty), null, null);
             } else {
+                sourceRow();
                 render(page);
             }
             return;
@@ -1125,14 +1126,17 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         boolean list = trackRun(page.rows)[1] - trackRun(page.rows)[0] > 1 && head(page.rows) != null;
         mSort.setVisibility(list ? View.VISIBLE : View.GONE);
         if (list) mSettings.setVisibility(View.VISIBLE); // the avatar beside Sort, as on Home
-        boolean hasContent = false;
-        for (MeeTuneAdapter.Row r : page.rows) {
-            if (r.type != MeeTuneAdapter.VIEW) {
-                hasContent = true;
-                break;
+        boolean empty = page.rows.isEmpty();
+        if (!empty && page == mTabs[SEARCH]) {
+            empty = true;
+            for (MeeTuneAdapter.Row r : page.rows) {
+                if (r.type != MeeTuneAdapter.VIEW) {
+                    empty = false;
+                    break;
+                }
             }
         }
-        if (!hasContent) {
+        if (empty) {
             message(getString(R.string.meetune_empty), null, null);
         } else {
             mMessage.setVisibility(View.GONE);

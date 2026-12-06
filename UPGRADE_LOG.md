@@ -132,4 +132,48 @@ Fork (`origin`): `https://github.com/BrutalDesu/meetube.git`
   - Confirmed `.gitmodules` + `BrutalDesu/MediaServiceCore` (`ac9a8341`, public repo) check out cleanly in GitHub Actions (`actions/checkout@v4` with `submodules: recursive`).
   - Fixed `android-actions/setup-android@v3` failure from run `47623192685` (`Warning: Failed to find package 'tools'`) by setting explicit `packages: platform-tools` and dynamically locating `sdkmanager` under `cmdline-tools` with `PIPESTATUS` SIGPIPE safety in [`.github/workflows/build-release.yml`](.github/workflows/build-release.yml).
 
+## 9. TuneDAC Rebrand & Custom "DAC Dial Play" Adaptive Icon
+
+- **Application ID & Side-by-Side Coexistence**:
+  - Updated `stmobile` `applicationId` to `"io.brutal.tunedac"` in [`mobile/build.gradle`](mobile/build.gradle) (with `-PsideBySide` opt-in for `.debug` suffix so both Debug and Release TuneDAC builds install as `io.brutal.tunedac` alongside upstream `io.yash.meetube`).
+  - Updated APK output naming to `TuneDAC_${versionName}_${nameTag}${abiTag}.apk` in [`mobile/build.gradle`](mobile/build.gradle), [`tools/update_manifest.py`](tools/update_manifest.py), [`tools/telegram_beta.py`](tools/telegram_beta.py), and [`.github/workflows/build-release.yml`](.github/workflows/build-release.yml).
+  - Replaced hardcoded `io.yash.meetube` broadcast/shortcut action strings in `AppShortcuts.java`, `MeeTuneWidget.java`, and `NowPlayingWidget.java` with `BuildConfig.APPLICATION_ID` and verified merged manifest provider authorities (`io.brutal.tunedac.carart`, `io.brutal.tunedac.androidx-startup`, `io.brutal.tunedac.update_provider`).
+  - Kept internal Java/Kotlin namespaces (`com.newtube.*`, `com.liskovsoft.*`, `io.yash.meetube.discord.Presence`) unchanged for clean future upstream merges.
+- **Custom Vector Adaptive Icon ("DAC Dial Play")**:
+  - Designed `108dp x 108dp` adaptive vector layers strictly inside the `66dp x 66dp` (`[21..87]`) safe zone: matte charcoal `#0E0E12` rotary bezel background (`ic_launcher_background.xml`), brushed gunmetal dial ring with Hi-Res gold `#F5B841` arc + crimson `#FF2A3C` -> `#F5B841` rounded Play triangle + EQ wave foreground (`ic_launcher_foreground.xml`), and flat Material You monochrome layer (`ic_launcher_monochrome.xml`).
+  - Wired `<foreground>`, `<background>`, and `<monochrome>` in both `mipmap-anydpi-v26/ic_launcher.xml` and `ic_launcher_round.xml`, updated `app_icon*.xml`, removed conflicting legacy launcher assets, and generated pre-API 26 fallback density PNGs (`mdpi`..`xxxhdpi`) and `drawable-nodpi/ic_meetube_mark_default.png`.
+
+## 10. Hi-Res Audio Pipeline & USB DAC Control
+
+- **32-bit Float PCM DSP Pipeline**:
+  - Added [`AudioPreferences.isFloatOutputEnabled`](mobile/src/stmobile/java/com/newtube/mobile/player/AudioPreferences.java) (default `true`) and wired `DefaultAudioSink.Builder.setEnableFloatOutput(...)` in [`Media3PlayerInitializer.java`](mobile/src/stmobile/java/com/newtube/mobile/player/Media3PlayerInitializer.java) so decoded Hi-Res streams remain in 32-bit float through Media3's `AudioProcessor` chain into the 64-bit Rust DSP engine (`44.1 / 48 / 88.2 / 96 / 192 kHz` verified in `ParametricEqTest`).
+- **External USB DAC Modes (`API 34+`)**:
+  - Upgraded [`MeeTuneBitPerfect.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/meetune/MeeTuneBitPerfect.java) with USB DAC device inspection (`connectedUsbDacSummary`), **Preferred USB DAC mixer** (`MIXER_BEHAVIOR_DEFAULT` at best matching DAC rate with Rust DSP active), and **USB Bit-Perfect mode** (`MIXER_BEHAVIOR_BIT_PERFECT` with an explicit confirmation warning dialog and full bypass across `HeadphoneEq`/`ParametricEq`, `MeeTuneEq`, `MeeTuneSpatial`, `MeeTuneKaraoke`, `BassSwap`, and `AudioEffects` loudness boost).
+  - Lazily initialized `AudioAttributes` in `MeeTuneBitPerfect.mediaAttributes()` so pure-JVM unit tests (`MeeTuneSpatialTest`) do not invoke unmocked Android builders during `<clinit>`.
+- **Live Audio Path Telemetry & Settings UI**:
+  - Added [`AudioPathMonitor.java`](mobile/src/stmobile/java/com/newtube/mobile/player/AudioPathMonitor.java) fed by `Media3PlayerController.onAudioInputFormatChanged`, `MeeTuneBitPerfect.wrap(...)`, and external addon stream hints, displayed live on the `peq_audio_path_badge` pill in [`ParametricEqPanel.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/settings/ParametricEqPanel.java).
+  - Exposed Hi-Res Float PCM, External USB DAC status, Preferred USB DAC mixer, and USB Bit-Perfect mode inside both [`PlayerPages.audio`](mobile/src/stmobile/java/com/newtube/mobile/ui/settings/PlayerPages.java) and [`MeeTuneSettings.sound`](mobile/src/stmobile/java/com/newtube/mobile/ui/meetune/MeeTuneSettings.java).
+
+## 11. Modular External Hi-Res Music Addon Framework
+
+- **Provider & Registry Architecture (`com.newtube.mobile.addons`)**:
+  - Added `AddonModels`, `AddonManifest`, `MusicAddonProvider`, `OpenSubsonicAddonProvider` (salted MD5 `t=md5(secret+salt)` authentication, `ping.view`, `search3.view`, `getAlbum.view`, `getPlaylist.view`, `getSong.view`, raw `stream.view?format=raw`), `RestJsonAddonProvider` (configurable endpoint templates & Bearer/custom header injection), and persistent `AddonRegistry` (`files/tunedac_addons.json`, enable/disable, priority ordering, URL/JSON installation).
+- **Direct Media3 Playback & MeeTune Integration**:
+  - Routed `addon://` URIs in `MeeTune.offline(...)`, `Media3PlayerController.openUrlList(...)` (`openMediaSourceOffMain` off-main resolution), and `Media3SourceFactory.fromAddonUri(...)` with per-stream HTTP headers, `AudioPathMonitor.setAddonStreamHint(...)`, and `MeeTuneAdapter` `meetune_quality_badge` rendering (e.g., `FLAC 24-bit/88.2 kHz`).
+  - Integrated a dynamic **Search Source Switcher** (`YouTube` | `Local` | enabled addons + `MeeTuneLocal.search`) into [`MeeTuneActivity.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/meetune/MeeTuneActivity.java) and a full Add-on Manager UI ([`AddonSettingsUi.java`](mobile/src/stmobile/java/com/newtube/mobile/ui/meetune/AddonSettingsUi.java)) inside MeeTune Settings -> Add-ons.
+
+## 12. Post-Final-Edit Test & TuneDAC Hardware Verification
+
+- **Rust & JVM Test Suites**:
+  - `cargo test --locked --manifest-path rust/meetube_dsp/Cargo.toml`: **10 passed, 0 failed**.
+  - `:common:testDebugUnitTest`: **46 suites, 340 tests passed, 0 skipped, 0 failed**.
+  - `:youtubeapi:testDebugUnitTest` (`WebSessionTest` 8/8, `JsonPathTreeReuseTest` 7/7, `JsonPathAdapterEquivalenceTest` 5 passed / 1 upstream `@Ignore` skipped): **20 passed, 1 skipped, 0 failed**.
+  - `:mobile:testStmobileDebugUnitTest` (targeted suites): **6 suites, 22 tests passed, 0 skipped, 0 failed** (`AddonArchitectureTest` 5, `ParametricEqTest` 6 including `44.1..192 kHz` float PCM & badge formatting, `MeeTuneSpatialTest` 7, `HeadphoneEqTest` 2, `AutoEqNativeTest` 1, `MusicLinkTest` 1).
+  - `:mobile:lintStmobileDebug -PtranslationLint` & `:mobile:assembleStmobileDebug`: **passed**; `.github/workflows/build-release.yml` YAML validated via `yaml.safe_load`.
+- **Live Tablet Verification (`W8J7XOX8YH9PLZFE`, OnePlus Pad `OPD2203`, `arm64-v8a`, Android 16)**:
+  - Installed `mobile-stmobile-arm64-v8a-debug.apk` cleanly as `io.brutal.tunedac` (`versionCode=30700`, `versionName=3.7.0 Fuego`) side-by-side next to `io.yash.meetube`; verified merged `io.brutal.tunedac.*` `ContentProvider` authorities.
+  - Verified `/proc/<pid>/maps` (`PID 3927` & playback `PID 7478`) loaded `libmeetube_dsp.so` (`r--p`, `r-xp`, `rw-p`) cleanly with zero `UnsatisfiedLinkError`, zero `dlopen` errors, zero 16 KB page-size warnings, zero `FATAL EXCEPTION`, and active `48000 Hz` `AUDIO_FORMAT_PCM_FLOAT` output in `AudioFlinger`.
+  - Exercised Equalizer live audio path badge (`Opus • 48 kHz • 16-bit → Rust DSP`, `64-bit Float → Rust DSP (Standby)`, `Bass Boost • Auto-preamp -6.5 dB`), `Audio preferences` Hi-Res & USB DAC settings, `MeeTune settings` -> `Sound and playback` + `Bit-perfect USB DAC` warning dialog, `Add-ons` OpenSubsonic persistence (`tunedac_addons.json`) -> dynamic Search Source Switcher (`YouTube | Local | DemoFLAC`), and fixed `MeeTuneActivity.render` so Settings screens never display the Search empty overlay.
+
+
 
