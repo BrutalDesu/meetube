@@ -16,9 +16,11 @@ import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 
@@ -154,7 +156,76 @@ final class MusicApi {
             shelves.add(header);
         }
         walk(response.opt("contents"), shelves);
+        if (kept == null && (browseId.startsWith("FEmusic_library") || browseId.startsWith("FEmusic_liked"))) {
+            restOfLibrary(context, response, shelves);
+        }
         return shelves;
+    }
+
+    /**
+     * Fetches paginated continuations for library/playlists/albums browse responses (#424) so
+     * users with large collections see all saved playlists and albums rather than the first page.
+     */
+    private static void restOfLibrary(Context context, JSONObject firstPage, List<Shelf> shelves) {
+        Set<String> seenTokens = new HashSet<>();
+        JSONObject page = firstPage;
+        for (int i = 0; i < 12; i++) {
+            String token = findContinuationToken(page.opt(i == 0 ? "contents" : "continuationContents"), 0);
+            if (token == null && i > 0) token = findContinuationToken(page.opt("onResponseReceivedActions"), 0);
+            if (token == null || !seenTokens.add(token)) return;
+            try {
+                page = post(context, "browse", new JSONObject().put("continuation", token));
+            } catch (Exception e) {
+                android.util.Log.w("MusicApi", "library continuation failed: " + e);
+                return;
+            }
+            List<Shelf> extra = new ArrayList<>();
+            walk(page.opt("continuationContents"), extra);
+            JSONObject appended = find(page.opt("onResponseReceivedActions"), "appendContinuationItemsAction");
+            if (appended != null) {
+                Shelf more = new Shelf();
+                items(appended.optJSONArray("continuationItems"), more);
+                add(extra, more);
+            }
+            if (extra.isEmpty()) return;
+            for (Shelf s : extra) {
+                if (!shelves.isEmpty() && (s.title == null || s.title.equals(shelves.get(shelves.size() - 1).title))) {
+                    shelves.get(shelves.size() - 1).items.addAll(s.items);
+                } else {
+                    shelves.add(s);
+                }
+            }
+        }
+    }
+
+    @Nullable
+    private static String findContinuationToken(@Nullable Object node, int depth) {
+        if (node == null || depth > 14) return null;
+        if (node instanceof JSONArray) {
+            JSONArray a = (JSONArray) node;
+            for (int i = 0; i < a.length(); i++) {
+                String t = findContinuationToken(a.opt(i), depth + 1);
+                if (t != null) return t;
+            }
+            return null;
+        }
+        if (!(node instanceof JSONObject)) return null;
+        JSONObject o = (JSONObject) node;
+        JSONObject next = o.optJSONObject("nextContinuationData");
+        if (next != null) {
+            String t = next.optString("continuation", "");
+            if (!t.isEmpty()) return t;
+        }
+        JSONObject cmd = obj(o, "continuationItemRenderer", "continuationEndpoint", "continuationCommand");
+        if (cmd != null) {
+            String t = cmd.optString("token", "");
+            if (!t.isEmpty()) return t;
+        }
+        for (Iterator<String> keys = o.keys(); keys.hasNext(); ) {
+            String t = findContinuationToken(o.opt(keys.next()), depth + 1);
+            if (t != null) return t;
+        }
+        return null;
     }
 
     /**
@@ -557,15 +628,39 @@ final class MusicApi {
             return execute(request.build(), null);
         }
         // Same lock as WebSession: sign-out cannot race a rotated cookie back in.
+        String pageId = activePageIdToken();
         synchronized (store) {
             String cookies = store.get(ORIGIN + "/");
             String auth = WebSession.authorization(cookies, System.currentTimeMillis() / 1000, ORIGIN);
             if (auth != null) {
                 request.header("Cookie", cookies).header("Authorization", auth)
                         .header("X-Goog-AuthUser", String.valueOf(WebSession.getAuthUser()));
+                if (pageId != null) {
+                    request.header("X-Goog-Pageid", pageId);
+                }
             }
-            return execute(request.build(), auth != null ? store : null);
+            try {
+                return execute(request.build(), auth != null ? store : null);
+            } catch (HttpError e) {
+                // Retry once without X-Goog-Pageid if the active TV brand token doesn't belong to this web cookie.
+                if (pageId != null && auth != null && (e.code == 400 || e.code == 403)) {
+                    request.removeHeader("X-Goog-Pageid");
+                    return execute(request.build(), store);
+                }
+                throw e;
+            }
         }
+    }
+
+    @Nullable
+    private static String activePageIdToken() {
+        com.liskovsoft.mediaserviceinterfaces.oauth.Account sel =
+                com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager.instance().getSelectedAccount();
+        if (sel instanceof com.liskovsoft.googlecommon.service.oauth.YouTubeAccount) {
+            String pageId = ((com.liskovsoft.googlecommon.service.oauth.YouTubeAccount) sel).getPageIdToken();
+            if (pageId != null && !pageId.isEmpty()) return pageId;
+        }
+        return null;
     }
 
     private static JSONObject execute(Request request, @Nullable CookieStore store) throws IOException {
@@ -616,7 +711,7 @@ final class MusicApi {
             add(out, shelf);
             return;
         }
-        JSONObject list = first(o, "musicShelfRenderer", "musicPlaylistShelfRenderer");
+        JSONObject list = first(o, "musicShelfRenderer", "musicPlaylistShelfRenderer", "musicShelfContinuation");
         if (list != null) {
             Shelf shelf = new Shelf();
             shelf.title = text(list.opt("title"));
@@ -641,7 +736,7 @@ final class MusicApi {
             if (shelf != last) add(out, shelf);
             return;
         }
-        JSONObject grid = o.optJSONObject("gridRenderer");
+        JSONObject grid = first(o, "gridRenderer", "gridContinuation");
         if (grid != null) {
             Shelf shelf = new Shelf();
             shelf.title = text(path(grid, "header", "gridHeaderRenderer", "title"));

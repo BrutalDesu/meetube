@@ -33,6 +33,7 @@ import androidx.dynamicanimation.animation.FloatValueHolder;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.newtube.mobile.ui.common.AccentCard;
 import com.newtube.mobile.ui.common.GlassChipTrack;
@@ -44,7 +45,10 @@ import com.newtube.mobile.ui.common.Motion;
 import com.newtube.mobile.ui.common.NavLens;
 
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * MEETUNE: MeeTune's settings and its Equalizer ({@link MeeTuneEq}), as pages of MeeTune's own screen,
@@ -340,7 +344,50 @@ final class MeeTuneSettings {
         card.addView(divider());
         tip(card, R.drawable.ic_meetune_download, getString(R.string.meetune_import),
                 getString(R.string.meetune_import_summary), null, true, v -> screen.importLibrary());
+        card.addView(divider());
+        tip(card, R.drawable.ic_menu_folder, getString(R.string.meetune_excluded_folders),
+                excludedFoldersSummary(), null, true, v -> pickExcludedFolders(screen));
         note(R.string.meetune_library_note);
+    }
+
+    private String excludedFoldersSummary() {
+        int n = MeeTuneLocal.excludedFolders(mActivity).size();
+        return n == 0
+                ? getString(R.string.meetune_excluded_folders_none)
+                : mActivity.getResources().getQuantityString(R.plurals.meetune_excluded_folders_count, n, n);
+    }
+
+    private void pickExcludedFolders(MeeTuneActivity screen) {
+        if (!MeeTuneLocal.allowed(mActivity)) {
+            MobileSnackbar.show(mActivity, mActivity.getString(R.string.meetune_excluded_folders_permission));
+            return;
+        }
+        MeeTune.run(mActivity, () -> MeeTuneLocal.folders(mActivity), (folders, error) -> {
+            if (folders == null || folders.isEmpty()) {
+                MobileSnackbar.show(mActivity, mActivity.getString(R.string.meetune_excluded_folders_empty));
+                return;
+            }
+            Set<String> excluded = new HashSet<>(MeeTuneLocal.excludedFolders(mActivity));
+            CharSequence[] labels = new CharSequence[folders.size()];
+            boolean[] checked = new boolean[folders.size()];
+            for (int i = 0; i < folders.size(); i++) {
+                String path = folders.get(i);
+                labels[i] = MeeTuneLocal.shortFolderName(path);
+                checked[i] = excluded.contains(path);
+            }
+            new MaterialAlertDialogBuilder(mActivity, R.style.MobileAlertDialog_GlassCheck)
+                    .setTitle(R.string.meetune_excluded_folders)
+                    .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> {
+                        if (isChecked) excluded.add(folders.get(which));
+                        else excluded.remove(folders.get(which));
+                    })
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok, (d, w) -> {
+                        MeeTuneLocal.setExcludedFolders(mActivity, excluded);
+                        rebuild();
+                    })
+                    .show();
+        });
     }
 
     /** MeeTube's download folder for music and its download qualities; a song's own default. */

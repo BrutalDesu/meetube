@@ -449,4 +449,12 @@
     <string name="meetune_downloads_resumed">Resumed %1$d downloads</string>
     <string name="meetune_downloads_cancelled">Cancelled %1$d downloads</string>
     <string name="meetune_downloads_none_coming">Nothing is downloading</string>
+    <string name="meetune_excluded_folders">Excluded Phone music folders</string>
+    <string name="meetune_excluded_folders_none">All music folders included</string>
+    <plurals name="meetune_excluded_folders_count">
+        <item quantity="one">%1$d folder hidden</item>
+        <item quantity="other">%1$d folders hidden</item>
+    </plurals>
+    <string name="meetune_excluded_folders_empty">No music folders found on this phone</string>
+    <string name="meetune_excluded_folders_permission">Open Phone music in Library first to grant audio access</string>
 </resources>

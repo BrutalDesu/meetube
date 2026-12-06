@@ -3120,6 +3120,9 @@ public class MobilePlaybackActivity extends MobileActivity
         if (mClosing) {
             return;
         }
+        if (mMeeTune != null && mMeeTune.handleBack()) {
+            return;
+        }
         if (mMoreVideos != null && mMoreVideos.isShown()) {
             mMoreVideos.close();
             return;
@@ -3676,9 +3679,16 @@ public class MobilePlaybackActivity extends MobileActivity
         // The playback notice sits just over the row (60 dp in portrait, as in the layout).
         // Sized to its text like the other pills (issue #237), kept off the screen edges.
         setMargins(mNoticeView, left + dp(16), 0, right + dp(16), dp(60) + bottom + lift);
-        // The skip pill: left of fullscreen (and its chevron outside portrait), centered on the row.
-        setMargins(mSkipSegmentPill, 0, 0, right + dp(inline ? 56 : 96) + pillsWidth, bottom + lift
-                + getResources().getDimensionPixelSize(R.dimen.mobile_player_bottom_row_margin) + dp(8));
+        // MEETUBE(issue #405): anchor the SponsorBlock skip pill cleanly at the trailing end above
+        // the bottom row / seek bar rather than pushing it inward by speed/quality pill widths.
+        int skipBottom = bottom + lift
+                + getResources().getDimensionPixelSize(R.dimen.mobile_player_bottom_row_margin)
+                + dp(inline ? 44 : 48);
+        View moreHint = findViewById(R.id.mobile_player_more_hint);
+        if (moreHint != null && moreHint.getVisibility() == View.VISIBLE) {
+            skipBottom += dp(40);
+        }
+        setMargins(mSkipSegmentPill, 0, 0, right + dp(12), skipBottom);
     }
 
     /**
@@ -10401,7 +10411,7 @@ public class MobilePlaybackActivity extends MobileActivity
                 mWatchAvatar.setImageResource(R.drawable.ic_watch_channel_placeholder);
             } else {
                 Glide.with(this)
-                        .load(iconUrl)
+                        .load(com.newtube.mobile.ui.common.ChannelAvatars.highRes(iconUrl))
                         .circleCrop()
                         .placeholder(R.drawable.ic_watch_channel_placeholder)
                         .error(R.drawable.ic_watch_channel_placeholder)

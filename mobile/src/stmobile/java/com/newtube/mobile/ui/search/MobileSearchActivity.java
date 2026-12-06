@@ -3,6 +3,7 @@ package com.newtube.mobile.ui.search;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -32,15 +33,20 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.MediaServiceSearchTagProvider;
 import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelUploadsPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.common.misc.NetPath;
+import com.liskovsoft.smartyoutubetv2.common.utils.IntentExtractor;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.newtube.mobile.ui.browse.VideoCardAdapter;
 import com.newtube.mobile.ui.common.FilteredPageTopUp;
 import com.newtube.mobile.ui.common.MobileActivity;
 import com.newtube.mobile.ui.common.ShortsFilter;
 import com.newtube.mobile.ui.common.SkeletonReveal;
+import com.newtube.mobile.ui.meetune.MeeTune;
 import com.newtube.mobile.ui.playback.MiniPlayerBridge;
 import com.newtube.mobile.ui.playback.MobileMiniPlayerController;
 
@@ -681,16 +687,91 @@ public class MobileSearchActivity extends MobileActivity
 
         mSearchInput.removeCallbacks(mSuggestReload); // a pending suggest reload is moot now
         mSuggestGeneration++;                         // and any in-flight response is stale
-        mSubmittedQuery = normalized;
-        mPendingFailure = -1;
-        mSearchMessage.setVisibility(View.GONE);
         hideKeyboard();
         mSearchInput.clearFocus();
         mSuggestions.setVisibility(View.GONE);
+        if (tryOpenDirectUrl(normalized)) {
+            return;
+        }
+        mSubmittedQuery = normalized;
+        mPendingFailure = -1;
+        mSearchMessage.setVisibility(View.GONE);
         mTagAdapter.clearTags();
         (segmentChips() ? mChipTrack : (View) mChips.getParent()).setVisibility(View.VISIBLE);
         syncChips();
         mPresenter.onSearch(normalized);
+    }
+
+    /**
+     * Parses pasted YouTube / YouTube Music URLs (issue #425), returning null for normal search
+     * queries or third-party links.
+     */
+    @Nullable
+    static Uri parseYouTubeSearchUrl(@Nullable String query) {
+        if (query == null) return null;
+        String trimmed = query.trim();
+        if (trimmed.isEmpty()) return null;
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (Character.isWhitespace(trimmed.charAt(i))) return null;
+        }
+        String lower = trimmed.toLowerCase(java.util.Locale.ROOT);
+        String normalizedUrl = trimmed;
+        if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("vnd.youtube://")) {
+            normalizedUrl = trimmed;
+        } else if (lower.startsWith("youtu.be/") || lower.startsWith("youtube.com/")
+                || lower.startsWith("www.youtube.com/") || lower.startsWith("m.youtube.com/")
+                || lower.startsWith("music.youtube.com/")) {
+            normalizedUrl = "https://" + trimmed;
+        } else {
+            return null;
+        }
+        Uri uri = Uri.parse(normalizedUrl);
+        if ("vnd.youtube".equalsIgnoreCase(uri.getScheme())) {
+            return uri;
+        }
+        String host = uri.getHost();
+        if (host == null) return null;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        if ("youtu.be".equals(h) || "youtube.com".equals(h) || "youtube-nocookie.com".equals(h)
+                || h.endsWith(".youtube.com")) {
+            return uri;
+        }
+        return null;
+    }
+
+    private boolean tryOpenDirectUrl(String query) {
+        Uri uri = parseYouTubeSearchUrl(query);
+        if (uri == null) return false;
+        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+        String host = uri.getHost() != null ? uri.getHost().toLowerCase(java.util.Locale.ROOT) : "";
+        if ("music.youtube.com".equals(host) && MeeTune.openLink(this, intent)) {
+            return true;
+        }
+        try {
+            String channelId = IntentExtractor.extractChannelId(intent);
+            if (channelId != null) {
+                ChannelPresenter channelPresenter = ChannelPresenter.instance(this);
+                channelPresenter.setChannel(null);
+                channelPresenter.openChannel(channelId);
+                return true;
+            }
+            String videoId = IntentExtractor.extractVideoId(intent);
+            if (videoId != null) {
+                long timeMs = IntentExtractor.extractVideoTimeMs(intent);
+                PlaybackPresenter.instance(this).openVideo(videoId, false, timeMs, false);
+                return true;
+            }
+            String playlistId = IntentExtractor.extractPlaylistId(intent);
+            if (playlistId != null) {
+                Video video = new Video();
+                video.playlistId = playlistId;
+                ChannelUploadsPresenter.instance(this).openChannel(video);
+                return true;
+            }
+        } catch (IllegalArgumentException e) {
+            android.util.Log.w("MobileSearch", "Malformed pasted YouTube URL: " + e.getMessage());
+        }
+        return false;
     }
 
     /** Pure submission predicate kept package-visible for the hardware/IME regression test. */

@@ -72,7 +72,9 @@ public final class ChannelAvatars {
     /** Main thread only. */
     private static final java.util.Map<String, java.util.List<Object[]>> sPending = new java.util.HashMap<>();
     private static final Set<String> sMissing = new HashSet<>();
-    private static final android.os.Handler sMain = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final class MainHandler {
+        static final android.os.Handler INSTANCE = new android.os.Handler(android.os.Looper.getMainLooper());
+    }
     private static OkHttpClient sHttp;
 
     /**
@@ -95,14 +97,14 @@ public final class ChannelAvatars {
         list.add(new Object[] {wanted, callback});
         sPending.put(query, list);
         Context app = context.getApplicationContext();
-        sMain.postDelayed(() -> sFetcher.execute(() -> {
+        MainHandler.INSTANCE.postDelayed(() -> sFetcher.execute(() -> {
             boolean anyone = false;
             for (Object[] entry : new java.util.ArrayList<>(list)) {
                 anyone |= ((Wanted) entry[0]).wanted();
             }
             String url = anyone ? lookup(query, id, name) : null;
             boolean asked = anyone;
-            sMain.post(() -> {
+            MainHandler.INSTANCE.post(() -> {
                 sPending.remove(query);
                 if (url != null) {
                     put(app, channelId, name, url);
@@ -198,7 +200,39 @@ public final class ChannelAvatars {
             return null;
         }
         String url = thumbnails.optJSONObject(thumbnails.length() - 1).optString("url", "");
-        return url.startsWith("//") ? "https:" + url : (url.startsWith("http") ? url : null);
+        String resolved = url.startsWith("//") ? "https:" + url : (url.startsWith("http") ? url : null);
+        return highRes(resolved);
+    }
+
+    private static final int MIN_AVATAR_PX = 176;
+    private static final java.util.regex.Pattern GOOGLE_AVATAR_SIZE =
+            java.util.regex.Pattern.compile("([=/]s)(\\d+)([=/\\-]|$)");
+
+    /**
+     * MEETUBE(issue #427): YouTube TV feeds and MWEB search often deliver =s48/=s68/=s88 channel
+     * avatars which look blurry on high-DPI phones; upgrade sizes under 176 px to =s176.
+     */
+    @Nullable
+    public static String highRes(@Nullable String url) {
+        if (url == null || url.isEmpty()) {
+            return url;
+        }
+        if (!url.contains("yt3.ggpht.com") && !url.contains("yt3.googleusercontent.com")
+                && !url.contains("lh3.googleusercontent.com")) {
+            return url;
+        }
+        java.util.regex.Matcher m = GOOGLE_AVATAR_SIZE.matcher(url);
+        if (!m.find()) {
+            return url;
+        }
+        try {
+            int size = Integer.parseInt(m.group(2));
+            if (size > 0 && size < MIN_AVATAR_PX) {
+                return url.substring(0, m.start(2)) + MIN_AVATAR_PX + url.substring(m.end(2));
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        return url;
     }
 
     private ChannelAvatars() {
@@ -212,16 +246,17 @@ public final class ChannelAvatars {
     }
 
     public static void put(Context context, @Nullable String channelId, @Nullable String name, @Nullable String url) {
-        if (context == null || TextUtils.isEmpty(url) || !url.startsWith("http")) {
+        String normalized = highRes(url);
+        if (context == null || TextUtils.isEmpty(normalized) || !normalized.startsWith("http")) {
             return;
         }
         SharedPreferences.Editor editor = null;
         for (String key : new String[] {idKey(channelId), nameKey(name)}) {
-            if (key != null && !url.equals(prefs(context).getString(key, null))) {
+            if (key != null && !normalized.equals(prefs(context).getString(key, null))) {
                 if (editor == null) {
                     editor = prefs(context).edit();
                 }
-                editor.putString(key, url);
+                editor.putString(key, normalized);
             }
         }
         if (editor != null) {
@@ -236,7 +271,7 @@ public final class ChannelAvatars {
         if (url == null && (key = nameKey(name)) != null) {
             url = prefs(context).getString(key, null);
         }
-        return url;
+        return highRes(url);
     }
 
     @Nullable

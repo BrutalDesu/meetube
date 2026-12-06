@@ -1079,10 +1079,11 @@ public class VideoCardAdapter extends ListAdapter<Video, RecyclerView.ViewHolder
             mMeta.setText(meta);
             mMeta.setVisibility(meta.length() == 0 ? View.GONE : View.VISIBLE);
 
+            String avatarUrl = com.newtube.mobile.ui.common.ChannelAvatars.highRes(video.getCardImageUrl());
             com.newtube.mobile.ui.common.ChannelAvatars.put(itemView.getContext(), video.channelId,
-                    video.getTitle(), video.getCardImageUrl()); // MEETUBE(card avatars)
+                    video.getTitle(), avatarUrl); // MEETUBE(card avatars)
             Glide.with(itemView.getContext())
-                    .load(video.getCardImageUrl())
+                    .load(avatarUrl)
                     .circleCrop()
                     .placeholder(R.drawable.ic_watch_channel_placeholder)
                     .error(R.drawable.ic_watch_channel_placeholder)

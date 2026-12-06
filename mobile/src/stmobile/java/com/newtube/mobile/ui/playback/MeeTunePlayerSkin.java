@@ -127,9 +127,10 @@ public final class MeeTunePlayerSkin {
     private static final int QUEUE = 3; // what plays now and next, over the bar
     private static final int GAMES = 4;
     @Nullable private GamesPage mGamesPage;
-    private final OnBackPressedCallback mGamesBack = new OnBackPressedCallback(false) {
+    /** MEETUBE(issue #414): Back dismisses lyrics, queue, or games before minimizing the player. */
+    private final OnBackPressedCallback mSubpageBack = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
-            backFromGames();
+            handleBack();
         }
     };
     private static final long LEAD_MS = 120; // a line lights as it starts (switched on time, not on the tick)
@@ -200,6 +201,10 @@ public final class MeeTunePlayerSkin {
         Context context = parent.getContext();
         mRoot = LayoutInflater.from(context).inflate(R.layout.meetune_player, parent, false);
         parent.addView(mRoot);
+        ComponentActivity hostActivity = hostActivity(context);
+        if (hostActivity != null) {
+            hostActivity.getOnBackPressedDispatcher().addCallback(hostActivity, mSubpageBack);
+        }
         mRoot.setElevation(100f); // over the watch page and its controls
         mBg = mRoot.findViewById(R.id.meetune_player_bg);
         mPulse = new MeeTunePulse(mBg);
@@ -2077,7 +2082,6 @@ public final class MeeTunePlayerSkin {
             mGamesPage.setAccent(mAccent);
             mGamesPage.setOnSelectionChanged(this::updateCloseLabel);
             mGamesPage.setOnBack(this::backFromGames);
-            activity.getOnBackPressedDispatcher().addCallback(activity, mGamesBack);
             activity.getLifecycle().addObserver(new DefaultLifecycleObserver() {
                 @Override public void onPause(LifecycleOwner owner) {
                     mGamesPage.pauseGame();
@@ -2085,6 +2089,33 @@ public final class MeeTunePlayerSkin {
             });
         }
         setMode(GAMES);
+    }
+
+    @Nullable
+    private static ComponentActivity hostActivity(Context context) {
+        Context current = context;
+        while (current instanceof android.content.ContextWrapper && !(current instanceof ComponentActivity)) {
+            current = ((android.content.ContextWrapper) current).getBaseContext();
+        }
+        return current instanceof ComponentActivity ? (ComponentActivity) current : null;
+    }
+
+    /** Closes any open MeeTune subpage (lyrics, full lyrics, queue, or games) back to Now Playing. */
+    boolean handleBack() {
+        if (!isShown() || mMode == NORMAL) {
+            mSubpageBack.setEnabled(false);
+            return false;
+        }
+        if (mMode == GAMES) {
+            backFromGames();
+        } else {
+            setMode(NORMAL);
+        }
+        return true;
+    }
+
+    private void syncSubpageBack() {
+        mSubpageBack.setEnabled(isShown() && mMode != NORMAL);
     }
 
     private void backFromGames() {
@@ -2131,7 +2162,7 @@ public final class MeeTunePlayerSkin {
         } else {
             bestPart.setVisibility(pillAway());
         }
-        mGamesBack.setEnabled(games);
+        mSubpageBack.setEnabled(isShown() && mode != NORMAL);
         if (from == GAMES) mGamesPage.closeGame();
         boolean lyrics = mode != NORMAL;
         if (lyrics != (from != NORMAL)) {
@@ -3030,6 +3061,7 @@ public final class MeeTunePlayerSkin {
         mRoot.setTranslationY(0f);
         showExtras();
         mRoot.setVisibility(View.VISIBLE);
+        syncSubpageBack();
         com.newtube.mobile.ui.common.Motion.frostIn(mRoot); // out of blur, as MeeTube's pages come in
         mRoot.removeCallbacks(mTick);
         mRoot.post(mTick);
@@ -3049,6 +3081,7 @@ public final class MeeTunePlayerSkin {
         }
         mWasPlaying = null; // shown again: no title pop for the state it comes back in
         mRoot.setVisibility(View.GONE);
+        syncSubpageBack();
     }
 
     /** Back from the pill: the page that slid away comes back out of blur (any other resume: nothing). */

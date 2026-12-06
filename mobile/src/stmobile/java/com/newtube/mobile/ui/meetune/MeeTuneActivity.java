@@ -37,7 +37,9 @@ import com.newtube.mobile.ui.signin.MobileWebSignInActivity;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * MEETUNE: the music screen. Four tabs on MeeTube's glass bar (Home, Explore, Library, Search);
@@ -211,7 +213,7 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         });
         // MEETUNE(greeting): holding the brand opens the music greeting, as on MeeTube.
         GreetingOverlay greeting = new GreetingOverlay(this, findViewById(R.id.mobile_greet_overlay),
-                source, true, this::showAccountMenu);
+                source, true, () -> push(settingsPage(MeeTuneSettings.SETTINGS)));
         brand.setOnLongClickListener(v -> {
             greeting.show();
             return true;
@@ -631,7 +633,10 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         boolean account = MusicApi.signedIn(this);
         if (!account && !MeeTune.noAccount(this)) android.util.Log.w("MeeTune", "library: no YouTube web session, account playlists left out");
         try {
-            if (account) shelves = MusicApi.browse(this, "FEmusic_library_landing", null);
+            if (account) {
+                shelves = MusicApi.browse(this, "FEmusic_library_landing", null);
+                shelves = mergeLibraryPlaylistsAndAlbums(shelves);
+            }
         } catch (Exception e) { // a weak spot: the cards on this phone still show, Cached songs among them
             android.util.Log.w("MeeTune", "library landing failed: " + e);
             shelves = new ArrayList<>();
@@ -692,6 +697,78 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         shelves.add(0, phone);
         shelves.add(0, top);
         return shelves;
+    }
+
+    /**
+     * Supplements {@code FEmusic_library_landing} with full playlists and saved albums queries
+     * (#424) so large libraries show every playlist and saved album cleanly without duplicates.
+     */
+    private List<MusicApi.Shelf> mergeLibraryPlaylistsAndAlbums(List<MusicApi.Shelf> landing) {
+        List<MusicApi.Shelf> shelves = new ArrayList<>(landing);
+        Set<String> seen = new HashSet<>();
+        MusicApi.Shelf target = null;
+        for (MusicApi.Shelf shelf : shelves) {
+            for (MusicApi.Item item : shelf.items) {
+                String key = libraryItemKey(item);
+                if (key != null) seen.add(key);
+                if (!shelf.dial && ("VLLM".equals(item.browseId)
+                        || (item.browseId != null && item.browseId.startsWith("VL")))) {
+                    target = shelf;
+                }
+            }
+            if (!shelf.dial && target == null) target = shelf;
+        }
+        try {
+            List<MusicApi.Shelf> playlists = MusicApi.browse(this, "FEmusic_liked_playlists", null);
+            for (MusicApi.Shelf ps : playlists) {
+                if (target == null) {
+                    MusicApi.Shelf copy = new MusicApi.Shelf();
+                    copy.title = ps.title;
+                    copy.moreBrowseId = ps.moreBrowseId;
+                    copy.moreParams = ps.moreParams;
+                    for (MusicApi.Item item : ps.items) {
+                        String key = libraryItemKey(item);
+                        if (key == null || seen.add(key)) copy.items.add(item);
+                    }
+                    if (!copy.items.isEmpty()) {
+                        shelves.add(copy);
+                        target = copy;
+                    }
+                } else {
+                    for (MusicApi.Item item : ps.items) {
+                        String key = libraryItemKey(item);
+                        if (key == null || seen.add(key)) target.items.add(item);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            android.util.Log.w("MeeTune", "library playlists fetch failed: " + e);
+        }
+        try {
+            List<MusicApi.Shelf> albums = MusicApi.browse(this, "FEmusic_liked_albums", null);
+            for (MusicApi.Shelf as : albums) {
+                MusicApi.Shelf copy = new MusicApi.Shelf();
+                copy.title = as.title;
+                copy.moreBrowseId = as.moreBrowseId;
+                copy.moreParams = as.moreParams;
+                for (MusicApi.Item item : as.items) {
+                    String key = libraryItemKey(item);
+                    if (key == null || seen.add(key)) copy.items.add(item);
+                }
+                if (!copy.items.isEmpty()) shelves.add(copy);
+            }
+        } catch (Exception e) {
+            android.util.Log.w("MeeTune", "library albums fetch failed: " + e);
+        }
+        return shelves;
+    }
+
+    @Nullable
+    private static String libraryItemKey(MusicApi.Item item) {
+        if (item.browseId != null && !item.browseId.isEmpty()) return item.browseId;
+        if (item.playlistId != null && !item.playlistId.isEmpty()) return "VL" + item.playlistId;
+        if (item.videoId != null && !item.videoId.isEmpty()) return item.videoId;
+        return item.title;
     }
 
     private void search(String query) {
@@ -1482,6 +1559,14 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
             content.addView(row);
         }
         boolean signedIn = com.newtube.mobile.ui.signin.WebSignInState.isSignedIn(this);
+        accountMenuRow(content, R.drawable.ic_mobile_account,
+                getString(R.string.mobile_accounts_title), () -> {
+                    popup.dismiss();
+                    com.newtube.mobile.ui.browse.AccountsSheet.show(this, () -> {
+                        for (Page page : mTabs) page.rows = null;
+                        show(current(), true);
+                    });
+                });
         accountMenuRow(content, R.drawable.ic_mobile_add,
                 getString(signedIn ? R.string.meetune_add_account : R.string.meetune_sign_in), () -> {
                     popup.dismiss();
