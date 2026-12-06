@@ -514,9 +514,11 @@ android.sourceSets.androidTest.java.srcDir(sabrProofGeneratedJava.get().asFile)
 android.sourceSets.test.java.srcDir(sabrProofGeneratedJava.get().asFile)
 android.sourceSets.test.java.srcDir('src/androidTest/java/com/newtube/mobile/sabrproof')
 tasks.configureEach {
-    if (name.startsWith('compile') && (name.endsWith('AndroidTestJavaWithJavac')
+    if ((name.startsWith('compile') && (name.endsWith('AndroidTestJavaWithJavac')
             || name.endsWith('UnitTestJavaWithJavac') || name.endsWith('AndroidTestKotlin')
-            || name.endsWith('UnitTestKotlin'))) {
+            || name.endsWith('UnitTestKotlin')))
+            || ((name.contains('AndroidTest') || name.contains('UnitTest'))
+                && (name.endsWith('LintModel') || name.startsWith('lintAnalyze')))) {
         dependsOn(generateSabrProofProto)
     }
 }
