@@ -1,5 +1,7 @@
 package com.newtube.mobile.ui.meetune;
 
+import com.newtube.mobile.dsp.MeetubeNative;
+
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -325,168 +327,27 @@ public final class KaraokeEngine {
     }
 
     private final class Separator extends ChunkTransform {
-        final float[] window = new float[NFFT];
-        final float[] norm = new float[HOP];
-        final float[] real = new float[NFFT];
-        final float[] imag = new float[NFFT];
-        final Fft fft = new Fft();
-
-        Separator() {
-            for (int i = 0; i < NFFT; i++) {
-                window[i] = (float) (0.5 - 0.5 * Math.cos(2 * Math.PI * i / NFFT));
-                // Every retained sample has all six overlapping windows, repeating each hop.
-                norm[i % HOP] += window[i] * window[i];
-            }
-        }
-
         @Override
         void analyze(long stream, int count) {
-            for (int frame = 0; frame < T; frame++) {
-                if (stream != generation) {
-                    return;
-                }
-                for (int ch = 0; ch < 2; ch++) {
-                    stftFrame(frame, ch);
-                }
+            if (stream != generation) {
+                return;
             }
+            MeetubeNative.nativeKaraokeAnalyzeChunk(segment, input);
         }
 
         @Override
         void synthesize(float[] vocals, int count, long stream) {
-            Arrays.fill(instrumental, 0, 2 * count, 0f);
-            for (int frame = 0; frame < T; frame++) {
-                if (stream != generation) {
-                    return;
-                }
-                // The output excludes the iSTFT centre padding and TRIM frames at each end.
-                int start = frame * HOP - 2 * TRIM;
-                int first = Math.max(0, -start);
-                int limit = Math.min(NFFT, count - start);
-                if (first >= limit) {
-                    continue;
-                }
-                for (int ch = 0; ch < 2; ch++) {
-                    inverseVocalFrame(vocals, frame, ch);
-                    for (int i = first; i < limit; i++) {
-                        instrumental[2 * (start + i) + ch] += real[i] * window[i];
-                    }
-                }
+            if (stream != generation || count <= 0) {
+                return;
             }
-            for (int i = 0; i < count; i++) {
-                for (int ch = 0; ch < 2; ch++) {
-                    int pos = 2 * i + ch;
-                    instrumental[pos] = segment[2 * TRIM + pos] - instrumental[pos] / norm[i % HOP];
-                }
-            }
-        }
-
-        private void stftFrame(int frame, int ch) {
-            int start = frame * HOP - TRIM;
-            for (int i = 0; i < NFFT; i++) {
-                int pos = start + i;
-                if (pos < 0) {
-                    pos = -pos;
-                } else if (pos >= CHUNK) {
-                    pos = 2 * CHUNK - 2 - pos;
-                }
-                real[i] = segment[2 * pos + ch] * window[i];
-            }
-            Arrays.fill(imag, 0f);
-            fft.transform(real, imag, false);
-            int index = 2 * ch * DIMF * T + frame;
-            for (int bin = 0; bin < DIMF; bin++, index += T) {
-                input[index] = real[bin];
-                input[index + DIMF * T] = imag[bin];
-            }
-        }
-
-        private void inverseVocalFrame(float[] vocals, int frame, int ch) {
-            int index = 2 * ch * DIMF * T + frame;
-            real[0] = vocals[index];
-            imag[0] = 0f;
-            for (int bin = 1; bin < DIMF; bin++) {
-                index += T;
-                real[bin] = real[NFFT - bin] = vocals[index];
-                imag[bin] = vocals[index + DIMF * T];
-                imag[NFFT - bin] = -imag[bin];
-            }
-            Arrays.fill(real, DIMF, NFFT - DIMF + 1, 0f);
-            Arrays.fill(imag, DIMF, NFFT - DIMF + 1, 0f);
-            fft.transform(real, imag, true);
+            MeetubeNative.nativeKaraokeSynthesizeChunk(segment, vocals, instrumental, count);
         }
     }
 
-    /** In-place radix-2 butterflies on bit-reversed input, one group per transform. */
-    private static void butterflies(float[] r, float[] im, float[] cos, float[] sin, int group, int sign) {
-        int n = r.length;
-        for (int size = 2; size <= group; size *= 2) {
-            int half = size / 2;
-            int stride = n / size;
-            for (int start = 0; start < n; start += size) {
-                for (int j = 0; j < half; j++) {
-                    int a = start + j;
-                    int b = a + half;
-                    float wr = cos[j * stride];
-                    float wi = sign * sin[j * stride];
-                    float br = wr * r[b] - wi * im[b];
-                    float bi = wr * im[b] + wi * r[b];
-                    r[b] = r[a] - br;
-                    im[b] = im[a] - bi;
-                    r[a] += br;
-                    im[a] += bi;
-                }
-            }
-        }
-    }
-
-    /** Three decimated radix-2 transforms followed by a radix-3 butterfly. */
+    /** 6144-point mixed-radix-3/2 FFT backed by native Rust DSP. */
     static final class Fft {
-        private static final int M = NFFT / 3;
-        private static final float ROOT = (float) (Math.sqrt(3) / 2);
-        private static final float[] COS = new float[NFFT];
-        private static final float[] SIN = new float[NFFT];
-        private static final int[] REVERSE = new int[M];
-        static {
-            for (int i = 0; i < NFFT; i++) {
-                COS[i] = (float) Math.cos(2 * Math.PI * i / NFFT);
-                SIN[i] = (float) Math.sin(2 * Math.PI * i / NFFT);
-            }
-            for (int i = 0; i < M; i++) {
-                REVERSE[i] = Integer.reverse(i) >>> (32 - Integer.numberOfTrailingZeros(M));
-            }
-        }
-        private final float[] r = new float[NFFT];
-        private final float[] im = new float[NFFT];
-
         void transform(float[] real, float[] imag, boolean inverse) {
-            for (int group = 0; group < 3; group++) {
-                for (int i = 0; i < M; i++) {
-                    int dest = group * M + REVERSE[i];
-                    r[dest] = real[3 * i + group];
-                    im[dest] = imag[3 * i + group];
-                }
-            }
-            int sign = inverse ? 1 : -1;
-            butterflies(r, im, COS, SIN, M, sign);
-            float scale = inverse ? 1f / NFFT : 1f;
-            for (int k = 0; k < M; k++) {
-                int b = k + M;
-                int c = b + M;
-                float br = COS[k] * r[b] - sign * SIN[k] * im[b];
-                float bi = COS[k] * im[b] + sign * SIN[k] * r[b];
-                float cr = COS[2 * k] * r[c] - sign * SIN[2 * k] * im[c];
-                float ci = COS[2 * k] * im[c] + sign * SIN[2 * k] * r[c];
-                real[k] = scale * (r[k] + (br + cr));
-                imag[k] = scale * (im[k] + (bi + ci));
-                float baseR = r[k] - 0.5f * (br + cr);
-                float baseI = im[k] - 0.5f * (bi + ci);
-                float deltaR = sign * ROOT * (bi - ci);
-                float deltaI = sign * ROOT * (br - cr);
-                real[b] = scale * (baseR - deltaR);
-                imag[b] = scale * (baseI + deltaI);
-                real[c] = scale * (baseR + deltaR);
-                imag[c] = scale * (baseI - deltaI);
-            }
+            MeetubeNative.nativeFft6144(real, imag, inverse);
         }
     }
 

@@ -1,0 +1,19 @@
+[package]
+name = "meetube_dsp"
+version = "0.1.0"
+edition = "2021"
+description = "High-performance 64-bit Parametric EQ, Spatial HRTF, STFT Vocal Separation, Beat Detection, and AutoEq Index native engine for MeeTube"
+
+[lib]
+name = "meetube_dsp"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

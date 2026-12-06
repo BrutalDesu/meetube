@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat;
 
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.liskovsoft.smartyoutubetv2.tv.R;
+import com.newtube.mobile.dsp.MeetubeNative;
 import com.newtube.mobile.player.HeadphoneEq;
 import com.newtube.mobile.ui.common.MobileSheets;
 
@@ -99,7 +100,8 @@ public final class HeadphonePicker {
         status.setTextColor(ContextCompat.getColor(themed, R.color.mobile_color_on_surface_secondary));
         root.addView(status);
 
-        List<Entry> all = new ArrayList<>();
+        final List<Entry> all = new ArrayList<>();
+        final long[] catalogHandle = {0L};
         List<Entry> shown = new ArrayList<>();
         Entry off = new Entry(themed.getString(R.string.mobile_settings_autoeq_off), "", "");
         ArrayAdapter<Entry> adapter = new ArrayAdapter<Entry>(themed, android.R.layout.simple_list_item_2,
@@ -128,21 +130,27 @@ public final class HeadphonePicker {
 
         boolean chosen = !HeadphoneEq.name(themed).isEmpty();
         Runnable filter = () -> {
-            String[] words = query.getText().toString().toLowerCase(Locale.ROOT).trim().split("\\s+");
+            String q = query.getText().toString().toLowerCase(Locale.ROOT).trim();
             shown.clear();
-            if (chosen && words[0].isEmpty()) {
+            if (chosen && q.isEmpty()) {
                 shown.add(off);
             }
-            for (Entry entry : all) {
-                boolean match = true;
-                for (String word : words) {
-                    if (!entry.search.contains(word)) {
-                        match = false;
-                        break;
-                    }
+            if (catalogHandle[0] != 0L) {
+                int[] hits = MeetubeNative.nativeAutoEqFilter(catalogHandle[0], q);
+                for (int idx : hits) {
+                    if (idx >= 0 && idx < all.size()) shown.add(all.get(idx));
                 }
-                if (match) {
-                    shown.add(entry);
+            } else {
+                String[] words = q.split("\\s+");
+                for (Entry entry : all) {
+                    boolean match = true;
+                    for (String word : words) {
+                        if (!entry.search.contains(word)) {
+                            match = false;
+                            break;
+                        }
+                    }
+                    if (match) shown.add(entry);
                 }
             }
             adapter.notifyDataSetChanged();
@@ -192,8 +200,14 @@ public final class HeadphonePicker {
 
         Context app = themed.getApplicationContext();
         new Thread(() -> {
-            List<Entry> entries = loadIndex(app);
+            long[] handleOut = {0L};
+            List<Entry> entries = loadIndex(app, handleOut);
             root.post(() -> {
+                if (!sheet.isShowing()) {
+                    if (handleOut[0] != 0L) MeetubeNative.nativeAutoEqDestroy(handleOut[0]);
+                    return;
+                }
+                catalogHandle[0] = handleOut[0];
                 all.addAll(entries);
                 status.setVisibility(entries.isEmpty() ? View.VISIBLE : View.GONE);
                 status.setText(R.string.mobile_settings_autoeq_failed);
@@ -201,6 +215,12 @@ public final class HeadphonePicker {
             });
         }, "AutoEqIndex").start();
 
+        sheet.setOnDismissListener(d -> {
+            if (catalogHandle[0] != 0L) {
+                MeetubeNative.nativeAutoEqDestroy(catalogHandle[0]);
+                catalogHandle[0] = 0L;
+            }
+        });
         sheet.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         sheet.setOnShowListener(dialog -> MobileSheets.expandTo(sheet, 0.85f));
@@ -209,7 +229,7 @@ public final class HeadphonePicker {
     }
 
     /** The cached index, refreshed when 2 weeks old; a failed refresh keeps the old copy. */
-    private static List<Entry> loadIndex(Context context) {
+    private static List<Entry> loadIndex(Context context, long[] handleOut) {
         File file = new File(context.getFilesDir(), "autoeq_index.md");
         String text = null;
         if (!file.exists() || System.currentTimeMillis() - file.lastModified() > INDEX_MAX_AGE_MS) {
@@ -231,9 +251,18 @@ public final class HeadphonePicker {
         }
         List<Entry> entries = new ArrayList<>();
         if (text != null) {
-            Matcher line = LINE.matcher(text);
-            while (line.find()) {
-                entries.add(new Entry(line.group(1), line.group(2), line.group(3)));
+            long handle = MeetubeNative.isAvailable() ? MeetubeNative.nativeAutoEqCreate(text) : 0L;
+            if (handle != 0L) {
+                handleOut[0] = handle;
+                String[] packed = MeetubeNative.nativeAutoEqPackEntries(handle);
+                for (int i = 0; i + 2 < packed.length; i += 3) {
+                    entries.add(new Entry(packed[i], packed[i + 1], packed[i + 2]));
+                }
+            } else {
+                Matcher line = LINE.matcher(text);
+                while (line.find()) {
+                    entries.add(new Entry(line.group(1), line.group(2), line.group(3)));
+                }
             }
         }
         return entries;

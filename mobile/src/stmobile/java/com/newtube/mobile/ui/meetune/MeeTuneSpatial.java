@@ -9,6 +9,8 @@ import androidx.media3.common.C;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.common.audio.BaseAudioProcessor;
 
+import com.newtube.mobile.dsp.MeetubeNative;
+
 import java.nio.ByteBuffer;
 
 /**
@@ -122,49 +124,14 @@ public final class MeeTuneSpatial {
     }
 
     private static final class Processor extends BaseAudioProcessor {
-        private static final float[] TAPS_L_MS = {8.3f, 14.9f, 22.1f, 33.7f};
-        private static final float[] TAPS_R_MS = {10.1f, 17.3f, 26.9f, 38.9f};
-        private static final float[] TAP_GAINS = {0.30f, 0.22f, 0.16f, 0.11f};
-        /** Cinema's bass: +5 dB below ~110 Hz. */
-        private static final float BASS_GAIN = 0.78f;
-
+        private final long mHandle = MeetubeNative.nativeSpatialCreate();
         private boolean mFloat;
         private boolean mConfigured;
         /** Hand Android 5.1 for its spatial audio (head tracking) instead of rendering for the ears here. */
         private boolean mSurround;
         private boolean mPendingSurround;
-        private float mWet;
-        private float mBassWet;
-        private float mWideWet;
-        /** Wide's crossfeed: the last 15 ms of each ear, and the dulled copy of the other one. */
-        private float[] mDelayL = new float[1];
-        private float[] mDelayR = new float[1];
-        private int mDelayPos;
-        private float mFeedL;
-        private float mFeedR;
-        /** Wide's peak control: one gain for both ears, so loud peaks dip in level instead of bending the wave. */
-        private float mLimit = 1f;
-        private int mHold;
-        private int mHoldSamples;
-        private float mRelease;
-        private float mGlide;
-        private float mBassCoef;
-        private float mLowCoef;
-        private float mRoomCoef;
-        private float mSideLow;
-        private float mBassLow;
-        private float mRoomLow;
-        /** The head model, and its mid and side inputs, each written twice so a window never wraps. */
-        private float[] mMidTaps = MeeTuneHrtf.MID_48000;
-        private float[] mSideTaps = MeeTuneHrtf.SIDE_48000;
-        private float[] mMidRing = new float[2];
-        private float[] mSideRing = new float[2];
-        private int mRingPos;
-        /** The room's mono feed, long enough for the latest tap. */
-        private float[] mHistory = new float[1];
-        private int mHistoryPos;
-        private int[] mTapsL = new int[0];
-        private int[] mTapsR = new int[0];
+        private byte[] mInScratch = new byte[0];
+        private byte[] mOutScratch = new byte[0];
 
         @Override
         protected AudioFormat onConfigure(AudioFormat format) {
@@ -188,48 +155,13 @@ public final class MeeTuneSpatial {
             int rate = inputAudioFormat.sampleRate;
             mFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT;
             mSurround = mPendingSurround; // the new format is in force from here
-            mGlide = 1f - (float) Math.exp(-1.0 / (0.05 * rate));
-            mBassCoef = onePole(rate, 200);
-            mLowCoef = onePole(rate, 110);
-            mRoomCoef = onePole(rate, 4000);
-            mMidTaps = rate == 44100 ? MeeTuneHrtf.MID_44100 : MeeTuneHrtf.MID_48000;
-            mSideTaps = rate == 44100 ? MeeTuneHrtf.SIDE_44100 : MeeTuneHrtf.SIDE_48000;
-            mMidRing = new float[2 * mMidTaps.length];
-            mSideRing = new float[2 * mSideTaps.length];
-            mRingPos = 0;
-            mTapsL = samples(TAPS_L_MS, rate);
-            mTapsR = samples(TAPS_R_MS, rate);
-            mHistory = new float[samples(TAPS_R_MS, rate)[TAPS_R_MS.length - 1] + 1];
-            mHistoryPos = 0;
-            mSideLow = mBassLow = mRoomLow = 0f;
-            mDelayL = new float[Math.max(1, Math.round(0.015f * rate))];
-            mDelayR = new float[mDelayL.length];
-            mDelayPos = 0;
-            mFeedL = mFeedR = 0f;
-            mLimit = 1f;
-            mHold = 0;
-            mHoldSamples = Math.round(0.03f * rate); // longer than a 40 Hz cycle, so a steady tone gets no ripple
-            mRelease = 1f - (float) Math.exp(-1.0 / (0.15 * rate));
+            MeetubeNative.nativeSpatialConfigure(mHandle, rate, mSurround);
         }
 
         @Override
         protected void onReset() {
-            mWet = 0f;
-            mBassWet = 0f;
-            mWideWet = 0f;
             mSurround = mPendingSurround = false;
-        }
-
-        private static float onePole(int rate, double hz) {
-            return (float) Math.exp(-2.0 * Math.PI * hz / rate);
-        }
-
-        private static int[] samples(float[] ms, int rate) {
-            int[] out = new int[ms.length];
-            for (int i = 0; i < ms.length; i++) {
-                out[i] = Math.round(ms[i] / 1000f * rate);
-            }
-            return out;
+            MeetubeNative.nativeSpatialReset(mHandle);
         }
 
         @Override
@@ -239,135 +171,32 @@ public final class MeeTuneSpatial {
                 return;
             }
             int frameBytes = mFloat ? 8 : 4;
-            ByteBuffer output = replaceOutputBuffer(mSurround ? size / frameBytes * frameBytes * 3 : size);
+            int outSize = mSurround ? (size / frameBytes) * frameBytes * 3 : size;
+            ByteBuffer output = replaceOutputBuffer(outSize);
             boolean music = MeeTuneEq.isPlaying();
             float goal = music ? Math.max(0f, sAmount) : 0f;
             float bassGoal = music ? sBass : 0f;
             float wideGoal = music && sWide ? 1f : 0f;
-            if (goal == 0f && mWet < 1e-4f && bassGoal == 0f && mBassWet < 1e-4f
-                    && wideGoal == 0f && mWideWet < 1e-4f) {
-                mWet = 0f;
-                mBassWet = 0f;
-                mWideWet = 0f;
-                if (!mSurround) {
-                    output.put(input);
-                } else {
-                    while (input.remaining() >= frameBytes) { // the song as front left and right
-                        float l = read(input);
-                        float r = read(input);
-                        put(output, l);
-                        put(output, r);
-                        put(output, 0f);
-                        put(output, 0f);
-                        put(output, 0f);
-                        put(output, 0f);
-                    }
-                }
-                output.flip();
-                return;
-            }
-            int taps = mMidTaps.length;
-            while (input.remaining() >= frameBytes) {
-                mWet += (goal - mWet) * mGlide;
-                mBassWet += (bassGoal - mBassWet) * mGlide;
-                float w = mWet;
-                float l = read(input);
-                float r = read(input);
-
-                // Wide: the stereo difference x2.5, plus 0.2 of the other ear 15 ms late and dulled.
-                mWideWet += (wideGoal - mWideWet) * mGlide;
-                mFeedL += 0.3f * (mDelayR[mDelayPos] - mFeedL);
-                mFeedR += 0.3f * (mDelayL[mDelayPos] - mFeedR);
-                mDelayL[mDelayPos] = l;
-                mDelayR[mDelayPos] = r;
-                mDelayPos = mDelayPos + 1 == mDelayL.length ? 0 : mDelayPos + 1;
-                if (mWideWet > 0f) {
-                    float m = (l + r) * 0.5f;
-                    float s = (l - r) * 1.25f;
-                    l += ((m + s + 0.2f * mFeedL) * 0.82f - l) * mWideWet;
-                    r += ((m - s + 0.2f * mFeedR) * 0.82f - r) * mWideWet;
-                }
-
-                // Wider above the bass.
-                float mid = (l + r) * 0.5f;
-                float side = (l - r) * 0.5f;
-                mSideLow = side + (mSideLow - side) * mBassCoef;
-                float wide = mSideLow + (side - mSideLow) * (1f + 0.9f * w);
-
-                // The head model: two speakers at +-30 degrees, on mid and side.
-                mMidRing[mRingPos] = mMidRing[mRingPos + taps] = mid;
-                mSideRing[mRingPos] = mSideRing[mRingPos + taps] = wide;
-                float head = mSurround ? 0f : Math.min(1f, 2f * w);
-                if (head > 0f) {
-                    float hm = 0f;
-                    float hs = 0f;
-                    for (int k = 0, i = mRingPos + taps; k < taps; k++, i--) {
-                        hm += mMidTaps[k] * mMidRing[i];
-                        hs += mSideTaps[k] * mSideRing[i];
-                    }
-                    mid += (hm - mid) * head;
-                    wide += (hs - wide) * head;
-                }
-                mRingPos = mRingPos + 1 == taps ? 0 : mRingPos + 1;
-
-                // Cinema: a deeper bass, in the middle.
-                mBassLow = mid + (mBassLow - mid) * mLowCoef;
-                mid += mBassLow * BASS_GAIN * mBassWet;
-
-                // A small room: different early reflections in each ear.
-                mRoomLow = mid + (mRoomLow - mid) * mRoomCoef;
-                mHistory[mHistoryPos] = mRoomLow;
-                float roomL = 0f;
-                float roomR = 0f;
-                for (int t = 0; t < TAP_GAINS.length; t++) {
-                    roomL += mHistory[wrap(mHistoryPos - mTapsL[t])] * TAP_GAINS[t];
-                    roomR += mHistory[wrap(mHistoryPos - mTapsR[t])] * TAP_GAINS[t];
-                }
-                mHistoryPos = mHistoryPos + 1 == mHistory.length ? 0 : mHistoryPos + 1;
-
-                float level = 1f / (1f + 0.3f * w + 0.3f * mBassWet);
-                if (mSurround) { // a centre for the voice, the room behind
-                    put(output, soft((mid * 0.65f + wide) * level));
-                    put(output, soft((mid * 0.65f - wide) * level));
-                    put(output, soft(mid * 0.5f * level));
-                    put(output, 0f);
-                    put(output, soft(roomL * 0.9f * w * level));
-                    put(output, soft(roomR * 0.9f * w * level));
-                } else {
-                    float outL = (mid + wide + roomL * 0.6f * w) * level;
-                    float outR = (mid - wide + roomR * 0.6f * w) * level;
-                    // ponytail: no lookahead, so a peak's first sample steps the gain down at once; a 1-2 ms
-                    // lookahead delay would smooth that if it is ever heard. 5.1 still uses soft() per channel.
-                    float peak = Math.max(Math.abs(outL), Math.abs(outR)) * mLimit;
-                    if (mWideWet > 0f && peak > 0.9f) {
-                        mLimit *= 0.9f / peak;
-                        mHold = mHoldSamples;
-                    } else if (mHold > 0) {
-                        mHold--;
-                    } else {
-                        mLimit += (1f - mLimit) * mRelease;
-                    }
-                    put(output, soft(outL * mLimit));
-                    put(output, soft(outR * mLimit));
+            if (input.isDirect() && output.isDirect()) {
+                int written = MeetubeNative.nativeSpatialProcessDirect(
+                        mHandle, input, input.position(), size,
+                        output, output.position(), output.capacity() - output.position(),
+                        mFloat, goal, bassGoal, wideGoal, music);
+                if (written >= 0) {
+                    input.position(input.limit());
+                    output.position(output.position() + written);
+                    output.flip();
+                    return;
                 }
             }
+            if (mInScratch.length < size) mInScratch = new byte[size];
+            if (mOutScratch.length < outSize) mOutScratch = new byte[outSize];
+            input.get(mInScratch, 0, size);
+            int written = MeetubeNative.nativeSpatialProcessBytes(
+                    mHandle, mInScratch, size, mOutScratch,
+                    mFloat, goal, bassGoal, wideGoal, music);
+            output.put(mOutScratch, 0, written);
             output.flip();
-        }
-
-        private float read(ByteBuffer input) {
-            return mFloat ? input.getFloat() : input.getShort() / 32768f;
-        }
-
-        private void put(ByteBuffer output, float sample) {
-            if (mFloat) {
-                output.putFloat(sample);
-            } else {
-                output.putShort((short) Math.round(sample * 32767f));
-            }
-        }
-
-        private int wrap(int index) {
-            return index < 0 ? index + mHistory.length : index;
         }
 
         /** Untouched up to 0.9, then bent so it never passes 1. */

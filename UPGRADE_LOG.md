@@ -58,4 +58,26 @@ Fork (`origin`): `https://github.com/BrutalDesu/meetube.git`
 
 ## 4. Rust Performance Migration
 
+### Integration Boundary & Build Pipeline
+- Created Cargo workspace crate [`rust/meetube_dsp`](rust/meetube_dsp/Cargo.toml) (`crate-type = ["cdylib", "rlib"]`, `opt-level = 3`, thin LTO, symbol stripping, `jni = "0.21"`).
+- Exposed a clean batch-processing JNI bridge (`com.newtube.mobile.dsp.MeetubeNative`, compiled into `libmeetube_dsp.so`):
+  - **Audio/DSP paths**: operate over direct `ByteBuffer` slices (`GetDirectBufferAddress` zero-copy in Media3 ExoPlayer sinks) or reusable batch primitive buffers (`float[]` / `byte[]`) — zero per-sample JNI bridging.
+  - **Gradle Integration** (`mobile/build.gradle`): added `BuildRustDspHostTask` (compiling host `.dll`/`.so` for JVM unit tests via `java.library.path`) and `BuildRustDspAndroidTask` (cross-compiling `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64` via NDK clang with API 24 minimum and 16 KB ELF page alignment `-Wl,-z,max-page-size=16384` on NDK r27+ into `build/generated/rustJniLibs`).
+
+### Migrated Genuine Hot Paths
+1. **`MeeTuneSpatial` (`src/spatial.rs` + `src/hrtf_tables.rs`)**:
+   - Migrated real-time stereo widening, Wide crossfeed delay line, 160-tap MIT KEMAR HRTF FIR convolution (`44.1 kHz` and `48 kHz` tables embedded natively), Cinema bass filter, 4-tap early reflections room, 5.1 Surround upmix, dynamic hold/release peak limiter, and soft clipper with pre-allocated scratch buffers.
+   - Verified via `MeeTuneSpatialTest` against Rust DLL (pass).
+2. **`KaraokeEngine` (`src/stft.rs`)**:
+   - Migrated the `NFFT = 6144` mixed-radix-3 × radix-2 FFT and full 256-frame × 2-channel STFT analysis (`nativeKaraokeAnalyzeChunk`) and conjugate-symmetric ISTFT + Hann synthesis overlap-add (`nativeKaraokeSynthesizeChunk`) using `OnceLock` precomputed twiddle/window/norm tables.
+   - Verified via `KaraokeEngineTest` & `MeeTuneKaraokeTest` against Rust DLL (pass).
+3. **`MeeTuneBeats` (`src/beats.rs`)**:
+   - Migrated sample-by-sample I16 downmixing/onset energy tracking (`nativeBeatsFeedI16Direct` directly over `TapSink` buffers) and the full autocorrelation tempo, parabolic refinement, phase scan, linear-regression beat fit, kick bar alignment, and beat power solver (`nativeBeatsAnalyze`).
+   - Verified via `MeeTuneBeatsTest` against Rust DLL (pass).
+4. **`HeadphonePicker` AutoEq Index (`src/autoeq.rs`)**:
+   - Migrated `INDEX.md` (~9,000 markdown profile lines) parsing from Java `Pattern`/`Matcher` into zero-regex Rust byte scanning (`nativeAutoEqCreate`) plus native multi-word search filtering (`nativeAutoEqFilter`).
+   - Verified via `AutoEqNativeTest` against Rust DLL (pass).
+
+## 5. Full Parametric EQ Engine (Rust + UI)
+
 _Pending implementation..._

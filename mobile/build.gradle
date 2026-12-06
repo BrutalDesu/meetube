@@ -518,3 +518,188 @@ tasks.configureEach {
         dependsOn(generateSabrProofProto)
     }
 }
+
+// -----------------------------------------------------------------------------
+// Native Rust DSP engine (rust/meetube_dsp -> libmeetube_dsp.so / host library)
+// -----------------------------------------------------------------------------
+
+abstract class BuildRustDspHostTask extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ConfigurableFileCollection getRustSources()
+
+    @Input
+    abstract Property<String> getManifestPath()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @javax.inject.Inject
+    abstract org.gradle.process.ExecOperations getExecOperations()
+
+    @TaskAction
+    void buildHost() {
+        def cargo = BuildRustHelper.resolveCargo()
+        def outDir = outputDir.get().asFile
+        outDir.mkdirs()
+        execOperations.exec { spec ->
+            spec.commandLine(cargo, 'build', '--release', '--manifest-path', manifestPath.get())
+        }
+        def targetRelease = new File(new File(manifestPath.get()).parentFile, 'target/release')
+        def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+        def libName = os.contains('win') ? 'meetube_dsp.dll' : (os.contains('mac') ? 'libmeetube_dsp.dylib' : 'libmeetube_dsp.so')
+        def built = new File(targetRelease, libName)
+        if (!built.isFile()) {
+            throw new GradleException("Expected host Rust library missing: ${built.absolutePath}")
+        }
+        Files.copy(built.toPath(), new File(outDir, libName).toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
+abstract class BuildRustDspAndroidTask extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ConfigurableFileCollection getRustSources()
+
+    @Input
+    abstract Property<String> getManifestPath()
+
+    @Input
+    abstract Property<String> getSdkDirPath()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @javax.inject.Inject
+    abstract org.gradle.process.ExecOperations getExecOperations()
+
+    @TaskAction
+    void buildAndroid() {
+        def cargo = BuildRustHelper.resolveCargo()
+        def ndkRoot = BuildRustHelper.resolveNdk(sdkDirPath.get())
+        def llvmBin = BuildRustHelper.resolveLlvmBin(ndkRoot)
+        def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+        def ext = os.contains('win') ? '.cmd' : ''
+        def targets = [
+                [abi: 'arm64-v8a', triple: 'aarch64-linux-android', clangPrefix: 'aarch64-linux-android24-clang', envKey: 'AARCH64_LINUX_ANDROID'],
+                [abi: 'armeabi-v7a', triple: 'armv7-linux-androideabi', clangPrefix: 'armv7a-linux-androideabi24-clang', envKey: 'ARMV7_LINUX_ANDROIDEABI'],
+                [abi: 'x86', triple: 'i686-linux-android', clangPrefix: 'i686-linux-android24-clang', envKey: 'I686_LINUX_ANDROID'],
+                [abi: 'x86_64', triple: 'x86_64-linux-android', clangPrefix: 'x86_64-linux-android24-clang', envKey: 'X86_64_LINUX_ANDROID'],
+        ]
+        def crateRoot = new File(manifestPath.get()).parentFile
+        def outRoot = outputDir.get().asFile
+        outRoot.mkdirs()
+
+        // NDK r27+ supports 16 KB ELF page alignment required by Android 15/16 devices.
+        def ndkMajor = (ndkRoot.name.split('\\.')[0] ?: '0').isInteger() ? ndkRoot.name.split('\\.')[0].toInteger() : 0
+        targets.each { t ->
+            def linker = new File(llvmBin, "${t.clangPrefix}${ext}")
+            if (!linker.isFile()) {
+                throw new GradleException("NDK linker not found for ${t.abi}: ${linker.absolutePath}")
+            }
+            execOperations.exec { spec ->
+                spec.environment("CARGO_TARGET_${t.envKey}_LINKER", linker.absolutePath)
+                if (ndkMajor >= 27 && (t.abi == 'arm64-v8a' || t.abi == 'x86_64')) {
+                    spec.environment("CARGO_TARGET_${t.envKey}_RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
+                }
+                spec.commandLine(cargo, 'build', '--release', '--target', t.triple, '--manifest-path', manifestPath.get())
+            }
+            def builtSo = new File(crateRoot, "target/${t.triple}/release/libmeetube_dsp.so")
+            if (!builtSo.isFile()) {
+                throw new GradleException("Expected Android Rust .so missing: ${builtSo.absolutePath}")
+            }
+            def abiDir = new File(outRoot, t.abi)
+            abiDir.mkdirs()
+            Files.copy(builtSo.toPath(), new File(abiDir, 'libmeetube_dsp.so').toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+
+final class BuildRustHelper {
+    static String resolveCargo() {
+        def home = System.getProperty('user.home')
+        def exe = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('win') ? '.exe' : ''
+        def candidates = [
+                System.getenv('CARGO_BIN'),
+                new File(home, ".cargo/bin/cargo${exe}").absolutePath
+        ].findAll { it != null && new File(it).isFile() }
+        return candidates ? candidates[0] : "cargo${exe}"
+    }
+
+    static File resolveNdk(String sdkDirPath) {
+        for (envName in ['ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT', 'NDK_HOME']) {
+            def v = System.getenv(envName)
+            if (v && new File(v).isDirectory()) return new File(v)
+        }
+        def ndkParent = new File(sdkDirPath, 'ndk')
+        if (ndkParent.isDirectory()) {
+            def dirs = ndkParent.listFiles()?.findAll { it.isDirectory() && new File(it, 'toolchains/llvm/prebuilt').isDirectory() }
+            if (dirs && !dirs.isEmpty()) {
+                return dirs.sort { a, b -> b.name <=> a.name }[0]
+            }
+        }
+        def legacy = new File(sdkDirPath, 'ndk-bundle')
+        if (legacy.isDirectory()) return legacy
+        throw new GradleException("Android NDK not found under ${sdkDirPath}/ndk or ANDROID_NDK_HOME")
+    }
+
+    static File resolveLlvmBin(File ndkRoot) {
+        def prebuilt = new File(ndkRoot, 'toolchains/llvm/prebuilt')
+        def hosts = prebuilt.listFiles()?.findAll { it.isDirectory() }
+        if (!hosts || hosts.isEmpty()) {
+            throw new GradleException("NDK LLVM prebuilt toolchain missing in ${prebuilt.absolutePath}")
+        }
+        return new File(hosts[0], 'bin')
+    }
+}
+
+def rustCrateDir = rootProject.file('rust/meetube_dsp')
+def rustManifest = new File(rustCrateDir, 'Cargo.toml').absolutePath
+def rustDspInputFiles = fileTree(rustCrateDir) {
+    include 'Cargo.toml', 'Cargo.lock', 'src/**/*.rs'
+}
+def rustHostLibDir = layout.buildDirectory.dir('generated/rustHostLibs')
+def rustAndroidJniDir = layout.buildDirectory.dir('generated/rustJniLibs')
+
+def buildRustDspHost = tasks.register('buildRustDspHost', BuildRustDspHostTask) {
+    onlyIf { !project.hasProperty('skipRustBuild') }
+    rustSources.from(rustDspInputFiles)
+    manifestPath.set(rustManifest)
+    outputDir.set(rustHostLibDir)
+}
+
+def localPropsFile = rootProject.file('local.properties')
+def buildRustDspAndroid = tasks.register('buildRustDspAndroid', BuildRustDspAndroidTask) {
+    onlyIf { !project.hasProperty('skipRustBuild') }
+    rustSources.from(rustDspInputFiles)
+    manifestPath.set(rustManifest)
+    sdkDirPath.set(providers.provider {
+        def fromEnv = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+        if (fromEnv) return fromEnv
+        if (localPropsFile.isFile()) {
+            def lp = new Properties()
+            localPropsFile.withInputStream { lp.load(it) }
+            def d = lp.getProperty('sdk.dir')
+            if (d) return d
+        }
+        return ''
+    })
+    outputDir.set(rustAndroidJniDir)
+}
+
+android.sourceSets.main.jniLibs.srcDir(rustAndroidJniDir.get().asFile)
+
+tasks.matching { it.name ==~ /merge.*JniLibFolders/ }.configureEach {
+    dependsOn(buildRustDspAndroid)
+}
+
+tasks.withType(Test).configureEach { Test t ->
+    if (t.name.startsWith('testStmobile')) {
+        t.dependsOn(buildRustDspHost)
+        t.doFirst {
+            def hostDir = buildRustDspHost.get().outputDir.get().asFile.absolutePath
+            def existing = t.systemProperties['java.library.path'] ?: System.getProperty('java.library.path', '')
+            t.systemProperty 'java.library.path', existing ? (hostDir + File.pathSeparator + existing) : hostDir
+        }
+    }
+}

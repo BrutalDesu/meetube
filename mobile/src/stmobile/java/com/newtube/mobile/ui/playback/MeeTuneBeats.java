@@ -20,6 +20,8 @@ import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 
+import com.newtube.mobile.dsp.MeetubeNative;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -122,180 +124,73 @@ final class MeeTuneBeats {
         }
     }
 
-    /** Mono samples in, one onset value per {@link #HOP_MS} out. */
+    /** Mono samples in, one onset value per {@link #HOP_MS} out, backed by native Rust DSP. */
     static final class Onsets {
-        private final int mHop;
-        private final float mLowAlpha;
-        private float mLowPass;
-        private double mSum;
-        private double mLowSum;
-        private int mCount;
-        private double mPrev = Double.NaN;
-        private double mPrevLow;
-        private float[] mValues = new float[4096];
-        private float[] mLow = new float[4096];
-        private float[] mLevel = new float[4096];
-        private int mSize;
+        private long mHandle;
+        private final float[] mBatch = new float[4096];
+        private int mBatchLen;
+        private byte[] mI16Scratch = new byte[0];
         double firstMs = Double.NaN;
 
         Onsets(int sampleRate) {
-            mHop = Math.max(1, sampleRate * HOP_MS / 1000);
-            mLowAlpha = (float) (1 - Math.exp(-2 * Math.PI * 150 / sampleRate)); // bass and kick, under ~150 Hz
+            mHandle = MeetubeNative.nativeBeatsCreate(sampleRate);
         }
 
         void add(float sample) {
-            mLowPass += mLowAlpha * (sample - mLowPass);
-            mSum += sample * sample;
-            mLowSum += mLowPass * mLowPass;
-            if (++mCount < mHop) return;
-            double level = Math.log(mSum / mCount + 1e-7);
-            double low = Math.log(mLowSum / mCount + 1e-7);
-            if (!Double.isNaN(mPrev)) {
-                if (mSize == mValues.length) {
-                    mValues = Arrays.copyOf(mValues, mSize * 2);
-                    mLow = Arrays.copyOf(mLow, mSize * 2);
-                    mLevel = Arrays.copyOf(mLevel, mSize * 2);
-                }
-                mLow[mSize] = (float) Math.max(0, low - mPrevLow);
-                mLevel[mSize] = (float) level;
-                mValues[mSize] = (float) Math.max(0, level - mPrev) + mLow[mSize];
-                mSize++;
+            mBatch[mBatchLen++] = sample;
+            if (mBatchLen == mBatch.length) {
+                flushBatch();
             }
-            mPrev = level;
-            mPrevLow = low;
-            mSum = mLowSum = 0;
-            mCount = 0;
+        }
+
+        void feedI16Buffer(ByteBuffer pcm, int lenBytes, int channels) {
+            if (mHandle == 0 || lenBytes <= 0) return;
+            flushBatch();
+            if (pcm.isDirect()) {
+                MeetubeNative.nativeBeatsFeedI16Direct(mHandle, pcm, pcm.position(), lenBytes, channels);
+                return;
+            }
+            if (mI16Scratch.length < lenBytes) mI16Scratch = new byte[lenBytes];
+            ByteBuffer dup = pcm.duplicate();
+            dup.get(mI16Scratch, 0, lenBytes);
+            MeetubeNative.nativeBeatsFeedI16Bytes(mHandle, mI16Scratch, lenBytes, channels);
+        }
+
+        void flushBatch() {
+            if (mHandle != 0 && mBatchLen > 0) {
+                MeetubeNative.nativeBeatsFeedF32(mHandle, mBatch, mBatchLen);
+                mBatchLen = 0;
+            }
         }
 
         int size() {
-            return mSize;
+            flushBatch();
+            return mHandle != 0 ? MeetubeNative.nativeBeatsSize(mHandle) : 0;
         }
 
         float[] values() {
-            return mValues;
+            flushBatch();
+            return mHandle != 0 ? MeetubeNative.nativeBeatsValues(mHandle) : new float[0];
+        }
+
+        void release() {
+            if (mHandle != 0) {
+                MeetubeNative.nativeBeatsDestroy(mHandle);
+                mHandle = 0;
+            }
         }
     }
 
     /** The beat grid of what {@code onsets} measured (see {@link Grid#strong}), or null when shorter than 10 s or silent. */
     @Nullable
     static Grid analyze(Onsets onsets) {
-        return analyze(onsets.mValues, onsets.mLow, onsets.mLevel, onsets.size(), onsets.firstMs);
-    }
-
-    /** Onset curves whose value {@code i} is at {@code firstMs + (i + 1) * HOP_MS}: all, bass, and loudness. */
-    @Nullable
-    private static Grid analyze(float[] raw, float[] low, float[] level, int n, double firstMs) {
-        if (n < 1000) return null;
-        // Onsets over their local average (half a second each side): steady loudness is not a beat.
-        float[] o = new float[n];
-        int w = 50;
-        double run = 0;
-        for (int i = 0; i < Math.min(n, w); i++) run += raw[i];
-        for (int i = 0; i < n; i++) {
-            if (i + w < n) run += raw[i + w];
-            if (i - w - 1 >= 0) run -= raw[i - w - 1];
-            int count = Math.min(n - 1, i + w) - Math.max(0, i - w) + 1;
-            o[i] = (float) Math.max(0, raw[i] - run / count);
-        }
-        double total = 0;
-        for (float v : o) total += v;
-        if (total <= 0) return null;
-
-        // Tempo: the lag whose autocorrelation, with its double's, is strongest, leaning toward ~120 BPM
-        // where most songs' beat (not their bar or eighth notes) lies.
-        int minLag = (int) Math.floor(60_000 / MAX_BPM / HOP_MS);
-        int maxLag = (int) Math.ceil(60_000 / MIN_BPM / HOP_MS);
-        double[] ac = new double[2 * maxLag + 3];
-        for (int lag = minLag - 1; lag < ac.length; lag++) {
-            double s = 0;
-            for (int i = lag; i < n; i++) s += o[i] * o[i - lag];
-            ac[lag] = s / (n - lag);
-        }
-        double[] score = new double[maxLag + 2];
-        int best = -1;
-        for (int lag = minLag - 1; lag <= maxLag + 1; lag++) {
-            double octaves = Math.log(60_000.0 / (lag * HOP_MS) / 120) / Math.log(2);
-            score[lag] = (ac[lag] + 0.5 * ac[2 * lag]) * Math.exp(-0.5 * octaves * octaves);
-            if (lag >= minLag && lag <= maxLag && (best < 0 || score[lag] > score[best])) best = lag;
-        }
-        double period = best + parabola(score[best - 1], score[best], score[best + 1]);
-
-        // Phase: the offset whose beats land on the most onset.
-        // Strength: that sum over the average phase's (a steady beat stands out; noise or rubato is flat).
-        double bestPhase = 0;
-        double bestSum = -1;
-        double allSums = 0;
-        int phases = (int) Math.ceil(period);
-        for (int phase = 0; phase < phases; phase++) {
-            double s = 0;
-            for (double t = phase; t < n; t += period) s += o[Math.min(n - 1, (int) Math.round(t))];
-            allSums += s;
-            if (s > bestSum) {
-                bestSum = s;
-                bestPhase = phase;
-            }
-        }
-        double strength = bestSum / (allSums / phases);
-
-        // Refine: a line through each beat's own peak (near where the grid puts it), weighted by its onset.
-        double sw = 0, sk = 0, sj = 0, skk = 0, skj = 0;
-        for (int k = 0; bestPhase + k * period < n; k++) {
-            double center = bestPhase + k * period;
-            int from = Math.max(1, (int) Math.round(center - period / 6));
-            int to = Math.min(n - 2, (int) Math.round(center + period / 6));
-            int peak = -1;
-            for (int j = from; j <= to; j++) {
-                if (peak < 0 || o[j] > o[peak]) peak = j;
-            }
-            if (peak < 0 || o[peak] <= 0) continue;
-            double j = peak + parabola(o[peak - 1], o[peak], o[peak + 1]);
-            double wk = o[peak];
-            sw += wk;
-            sk += wk * k;
-            sj += wk * j;
-            skk += wk * k * k;
-            skj += wk * k * j;
-        }
-        double denominator = sw * skk - sk * sk;
-        if (denominator > 0) {
-            double slope = (sw * skj - sk * sj) / denominator;
-            if (Math.abs(slope / period - 1) < 0.03) {
-                period = slope;
-                bestPhase = (sj - slope * sk) / sw;
-            }
-        }
-
-        // Bar: the beat of four the kick (bass onsets) hits hardest is taken as the first.
-        double[] bar = new double[4];
-        for (int k = 0; bestPhase + k * period < n; k++) {
-            int at = (int) Math.round(bestPhase + k * period);
-            float peak = 0;
-            for (int j = Math.max(0, at - 2); j <= Math.min(n - 1, at + 2); j++) peak = Math.max(peak, low[j]);
-            bar[k % 4] += peak;
-        }
-        int down = 0;
-        for (int r = 1; r < 4; r++) {
-            if (bar[r] > bar[down]) down = r;
-        }
-        double first = bestPhase + down * period;
-
-        // Each beat's loudness, from that bar line on.
-        int beats = Math.max(0, (int) Math.floor((n - first) / period));
-        double[] levels = new double[beats];
-        for (int k = 0; k < beats; k++) {
-            int from = Math.max(0, (int) Math.round(first + k * period));
-            int to = Math.min(n, (int) Math.round(first + (k + 1) * period));
-            double power = 0; // the beat's mean power, not its mean log: a hit is most of a beat's sound
-            for (int j = from; j < to; j++) power += Math.exp(level[j]);
-            levels[k] = to > from ? Math.log(power / (to - from)) : -16;
-        }
-        return new Grid(period * HOP_MS, firstMs + (first + 1) * HOP_MS, strength, levels);
-    }
-
-    /** The peak's offset (-0.5..0.5) from the middle of three samples. */
-    private static double parabola(double left, double mid, double right) {
-        double d = left - 2 * mid + right;
-        return d < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (left - right) / d)) : 0;
+        onsets.flushBatch();
+        if (onsets.mHandle == 0) return null;
+        double[] packed = MeetubeNative.nativeBeatsAnalyze(onsets.mHandle, onsets.firstMs);
+        if (packed == null || packed.length < 3) return null;
+        double[] levels = new double[packed.length - 3];
+        System.arraycopy(packed, 3, levels, 0, levels.length);
+        return new Grid(packed[0], packed[1], packed[2], levels);
     }
 
     /**
@@ -361,6 +256,7 @@ final class MeeTuneBeats {
                     + " from=" + (onsets != null ? Math.round(onsets.firstMs) : -1)
                     + " took=" + (android.os.SystemClock.uptimeMillis() - mStartedAt) + "ms"
                     + (grid != null ? " in=" + Math.round(grid.mixInMs()) + " end=" + Math.round(grid.musicEndMs()) : ""));
+            if (onsets != null) onsets.release();
             mDone.accept(grid);
         }
 
@@ -368,6 +264,9 @@ final class MeeTuneBeats {
             if (mPlayer != null) {
                 mPlayer.release();
                 mPlayer = null;
+            }
+            if (mSink != null) {
+                if (mSink.mOnsets != null) mSink.mOnsets.release();
                 mSink = null;
             }
         }
@@ -424,13 +323,7 @@ final class MeeTuneBeats {
                     onsets.firstMs = (presentationTimeUs - mOffsetUs) / 1000.0;
                     mOnsets = onsets;
                 }
-                ByteBuffer pcm = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN);
-                int base = pcm.position();
-                for (int f = 0; f < frames; f++) {
-                    int sum = 0;
-                    for (int c = 0; c < mChannels; c++) sum += pcm.getShort(base + (f * mChannels + c) * 2);
-                    onsets.add(sum / (32768f * mChannels));
-                }
+                onsets.feedI16Buffer(buffer, buffer.remaining(), mChannels);
                 if (presentationTimeUs - mOffsetUs >= mEndUs) {
                     mFull = true;
                     mOnFull.run();
