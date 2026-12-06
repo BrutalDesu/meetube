@@ -58,8 +58,9 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     }
 
     @Override
-    public void configure(Format inputFormat, int specifiedBufferSize, @Nullable int[] outputChannels)
+    public void configure(AudioSinkConfig config)
             throws ConfigurationException {
+        Format inputFormat = config.format;
         boolean intercept = canIntercept()
                 && (inputFormat.pcmEncoding == C.ENCODING_PCM_FLOAT
                 || inputFormat.pcmEncoding == C.ENCODING_PCM_16BIT);
@@ -78,7 +79,7 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
             return;
         }
         RustAudioEngine.get().setFeederActive(false);
-        super.configure(inputFormat, specifiedBufferSize, outputChannels);
+        super.configure(config);
     }
 
     @Override

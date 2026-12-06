@@ -4,6 +4,7 @@
 // distinct package (com.github.vkay94.dtpv3) and renamed layouts (yt3_*). TV-only
 // DoubleTapPlayerAdapter is not carried over.
 apply from: gradle.ext.sharedModulesConstants
+ext.media3Version = '1.11.1'
 apply plugin: 'com.android.library'
 
 android {

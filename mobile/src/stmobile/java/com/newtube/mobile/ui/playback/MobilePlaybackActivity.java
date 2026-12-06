@@ -1727,6 +1727,7 @@ public class MobilePlaybackActivity extends MobileActivity
                     if (mSeekFilmstrip != null) {
                         mSeekFilmstrip.setLive(false); // the storyboard until the first frame lands
                     }
+                    mPlayer.setScrubbingModeEnabled(true);
                     mPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC); // keyframes: decoded at once
                     mTimeBar.removeCallbacks(mScrubSeeker);
                     mTimeBar.post(mScrubSeeker);
@@ -1746,6 +1747,7 @@ public class MobilePlaybackActivity extends MobileActivity
                 mScrubbing = false;
                 mTimeBar.removeCallbacks(mScrubSeeker);
                 if (mPlayer != null) {
+                    mPlayer.setScrubbingModeEnabled(false);
                     mPlayer.setSeekParameters(MOBILE_SEEK_PARAMETERS);
                     if (canceled && mScrubSeekAt >= 0) {
                         mPlayer.seekTo(mScrubFrom); // the preview moved the playhead: put it back
@@ -2529,6 +2531,7 @@ public class MobilePlaybackActivity extends MobileActivity
         // so nulling the reference is enough to let it be collected.
         if (mDebugInfoManager != null) {
             mDebugInfoManager.show(false);
+            mDebugInfoManager.release();
             mDebugInfoManager = null;
         }
         mSubtitleManager = null;
@@ -7192,8 +7195,11 @@ public class MobilePlaybackActivity extends MobileActivity
             }
             mHdrSurface.setVisibility(View.VISIBLE);
             setVideoGlassSampling(false);
-            // MEETUBE(issue #396): the frost can't read a SurfaceView, so say why the buttons went clear. Once a run.
-            if (!sFrostOffShown && com.newtube.mobile.ui.common.Glass.isPlayerFrost(this)) {
+            // SurfaceView is default for zero-copy 4K/8K performance; keep frost toast quiet on SDR.
+            androidx.media3.common.Format vf = mPlayer.getVideoFormat();
+            boolean isHdrVideo = vf != null && com.liskovsoft.smartyoutubetv2.common.exoplayer.selector
+                    .TrackSelectorUtil.isHdrFormat(vf.id, vf.codecs);
+            if (isHdrVideo && !sFrostOffShown && com.newtube.mobile.ui.common.Glass.isPlayerFrost(this)) {
                 sFrostOffShown = true;
                 com.newtube.mobile.ui.common.MobileSnackbar.show(this, getString(R.string.mobile_frost_off_toast));
             }
@@ -7304,26 +7310,8 @@ public class MobilePlaybackActivity extends MobileActivity
 
     private boolean isSurfaceViewTrack(androidx.media3.common.Tracks tracks) {
         mHighFpsOnTexture = false;
-        for (androidx.media3.common.Tracks.Group group : tracks.getGroups()) {
-            if (group.getType() != androidx.media3.common.C.TRACK_TYPE_VIDEO) {
-                continue;
-            }
-            for (int i = 0; i < group.length; i++) {
-                androidx.media3.common.Format format = group.getTrackFormat(i);
-                if (!group.isTrackSelected(i)) {
-                    continue;
-                }
-                if (com.liskovsoft.smartyoutubetv2.common.exoplayer.selector
-                        .TrackSelectorUtil.isHdrFormat(format.id, format.codecs)) {
-                    return true;
-                }
-                if (format.frameRate > 30.5f) {
-                    mHighFpsOnTexture = frostsHighFps();
-                    return !mHighFpsOnTexture;
-                }
-            }
-        }
-        return false;
+        // SurfaceView hardware overlay is default for 4K/8K smoothness unless user picks TextureView compatibility.
+        return !com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData.instance(this).isTextureViewEnabled();
     }
 
     /** Build the code-managed video texture + still inside the PlayerView's content frame. */
@@ -10530,6 +10518,7 @@ public class MobilePlaybackActivity extends MobileActivity
         }
         mDebugInfoManager = new Media3DebugInfoManager(mDebugViewGroup, mPlayer,
                 mExoPlayerController.getMediaSourceFactory().getBandwidthMeter());
+        mDebugInfoManager.setSurfaceSupplier(() -> mHdrOutput ? "SurfaceView (HW Overlay)" : "TextureView (GPU)");
     }
 
     @Override

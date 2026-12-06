@@ -4,6 +4,7 @@ import org.gradle.api.file.FileSystemOperations
 import javax.inject.Inject
 
 apply from: gradle.ext.sharedModulesConstants
+ext.media3Version = '1.11.1'
 apply plugin: 'com.android.library'
 
 android {

@@ -58,7 +58,7 @@ public class Media3PlayerInitializer {
     // min:max ratio the HIGH pair uses (50/75). Start gate, back-buffer and the time-over-size
     // priority are shared by all presets.
     private static final int MIN_BUFFER_MS = 50_000;
-    private static final int MAX_BUFFER_MS = 75_000;
+    private static final int MAX_BUFFER_MS = 90_000;
     private static final int LOW_MIN_BUFFER_MS = 20_000;
     private static final int LOW_MAX_BUFFER_MS = 30_000;
     private static final int MEDIUM_MAX_BUFFER_MS = 50_000;
@@ -78,10 +78,10 @@ public class Media3PlayerInitializer {
      */
     private static final int BACK_BUFFER_MS = 20_000;
     private static final int MB = 1024 * 1024;
-    private static final int TARGET_BUFFER_BYTES = 192 * MB;
+    private static final int TARGET_BUFFER_BYTES = 256 * MB;
     private static final int LOW_TARGET_BUFFER_BYTES = 48 * MB;
     private static final int MEDIUM_TARGET_BUFFER_BYTES = 96 * MB;
-    private static final int HIGHEST_TARGET_BUFFER_BYTES = 288 * MB;
+    private static final int HIGHEST_TARGET_BUFFER_BYTES = 320 * MB;
     private static final int ABR_UP_SWITCH_MS = 5_000;
 
     // NEWTUBE(buffer-knob): one-time default alignment. Every pre-knob mobile build ran the baked
@@ -374,6 +374,9 @@ public class Media3PlayerInitializer {
 
         PrerollRenderersFactory renderersFactory = new PrerollRenderersFactory(
                 mContext, opusPrerollSkipEnabled(), mBassSwap, sink -> mRustFeederSink = sink);
+        // Hardware-first MediaCodec ordering + Async buffer queueing for 4K/8K smoothness.
+        renderersFactory.forceEnableMediaCodecAsynchronousQueueing();
+        renderersFactory.setMediaCodecSelector(hardwareFirstCodecSelector(mContext));
         // A blacklisted/failed primary decoder falls back to another instead of erroring
         // (replaces the legacy BlacklistMediaCodecSelector's job for the common cases).
         renderersFactory.setEnableDecoderFallback(true);
@@ -627,9 +630,55 @@ public class Media3PlayerInitializer {
         return player;
     }
 
-    /** MEETUNE(automix): the main player's bass knob. */
+    /** MEETUBE(automix): the main player's bass knob. */
     public BassSwap getBassSwap() {
         return mBassSwap;
+    }
+
+    /**
+     * Sorts vendor hardware decoders ({@code c2.mtk.*}, {@code c2.qti.*}, {@code c2.exynos.*}, etc.)
+     * ahead of software fallbacks ({@code c2.android.*}, {@code OMX.google.*}) while checking
+     * {@link android.media.MediaCodecInfo.VideoCapabilities} cleanly and preserving all fallback
+     * entries for decoder failover / manual 8K override.
+     */
+    private static androidx.media3.exoplayer.mediacodec.MediaCodecSelector hardwareFirstCodecSelector(Context context) {
+        return (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
+            java.util.List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> list =
+                    androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT
+                            .getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+            if (list.size() <= 1 || !mimeType.startsWith("video/")
+                    || PlayerTweaksData.instance(context).isSWDecoderForced()) {
+                return list;
+            }
+            java.util.ArrayList<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> sorted =
+                    new java.util.ArrayList<>(list);
+            sorted.sort((a, b) -> Integer.compare(codecRank(b), codecRank(a)));
+            return sorted;
+        };
+    }
+
+    private static int codecRank(androidx.media3.exoplayer.mediacodec.MediaCodecInfo info) {
+        int score = 0;
+        String lower = info.name != null ? info.name.toLowerCase(java.util.Locale.US) : "";
+        boolean isSw = info.softwareOnly
+                || lower.startsWith("c2.android.")
+                || lower.startsWith("omx.google.")
+                || lower.contains(".sw.");
+        if (!isSw && info.hardwareAccelerated) {
+            score += 100;
+        } else if (!isSw) {
+            score += 50;
+        }
+        if (info.capabilities != null && info.capabilities.getVideoCapabilities() != null) {
+            android.media.MediaCodecInfo.VideoCapabilities vc = info.capabilities.getVideoCapabilities();
+            if (vc.isSizeSupported(3840, 2160)) {
+                score += 20;
+            }
+            if (vc.isSizeSupported(7680, 4320)) {
+                score += 10;
+            }
+        }
+        return score;
     }
 
     @Nullable

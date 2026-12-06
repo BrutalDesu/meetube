@@ -9,30 +9,60 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.media3.common.Format;
 import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.upstream.BandwidthMeter;
 
+import java.util.Locale;
+import java.util.function.Supplier;
+
 /**
- * Minimal media3 "stats for nerds" for the touch player, replacing the exoplayer2-bound
- * {@code DebugInfoManager}: one monospace overlay text block, refreshed every second while shown.
+ * Media3 "Stats for Nerds" / Decoder HUD overlay showing codec, {@code [HW]/[SW]} decoder name,
+ * surface pipeline ({@code SurfaceView}/{@code TextureView}), resolution/fps, bitrate, audio backend,
+ * live dropped frames, bandwidth estimate, and buffer headroom.
  */
 public class Media3DebugInfoManager {
-    private static final long UPDATE_INTERVAL_MS = 1_000;
+    private static final long UPDATE_INTERVAL_MS = 500;
 
     private final ViewGroup mDebugViewGroup;
     private final ExoPlayer mPlayer;
     private final BandwidthMeter mBandwidthMeter;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final Runnable mUpdateRunnable = this::update;
-    private TextView mTextView;
+    @Nullable private TextView mTextView;
+    @Nullable private Supplier<String> mSurfaceSupplier;
+    @Nullable private String mVideoDecoderName;
+    private int mTotalDroppedFrames;
+
+    private final AnalyticsListener mAnalytics = new AnalyticsListener() {
+        @Override
+        public void onVideoDecoderInitialized(
+                @NonNull EventTime eventTime,
+                @NonNull String decoderName,
+                long initializedTimestampMs,
+                long initializationDurationMs) {
+            mVideoDecoderName = decoderName;
+        }
+
+        @Override
+        public void onDroppedVideoFrames(@NonNull EventTime eventTime, int droppedFrames, long elapsedMs) {
+            mTotalDroppedFrames += Math.max(0, droppedFrames);
+        }
+    };
 
     public Media3DebugInfoManager(ViewGroup debugViewGroup, ExoPlayer player, BandwidthMeter bandwidthMeter) {
         mDebugViewGroup = debugViewGroup;
         mPlayer = player;
         mBandwidthMeter = bandwidthMeter;
+        mPlayer.addAnalyticsListener(mAnalytics);
+    }
+
+    public void setSurfaceSupplier(@Nullable Supplier<String> surfaceSupplier) {
+        mSurfaceSupplier = surfaceSupplier;
     }
 
     public void show(boolean show) {
@@ -42,9 +72,9 @@ public class Media3DebugInfoManager {
             if (mTextView == null) {
                 mTextView = new TextView(mDebugViewGroup.getContext());
                 mTextView.setTypeface(Typeface.MONOSPACE);
-                mTextView.setTextSize(12);
+                mTextView.setTextSize(11.5f);
                 mTextView.setTextColor(Color.WHITE);
-                mTextView.setBackgroundColor(0x88000000);
+                mTextView.setBackgroundColor(0x99000000);
                 int pad = (int) (8 * mDebugViewGroup.getResources().getDisplayMetrics().density);
                 mTextView.setPadding(pad, pad, pad, pad);
                 mTextView.setGravity(Gravity.START);
@@ -62,22 +92,43 @@ public class Media3DebugInfoManager {
         }
     }
 
+    public void release() {
+        mHandler.removeCallbacks(mUpdateRunnable);
+        mPlayer.removeAnalyticsListener(mAnalytics);
+    }
+
     private void update() {
         if (mTextView == null || mTextView.getVisibility() != View.VISIBLE) {
             return;
         }
 
-        StringBuilder info = new StringBuilder("engine: media3\n");
+        StringBuilder info = new StringBuilder("engine: Media3 1.11.1\n");
+
+        if (mVideoDecoderName != null && !mVideoDecoderName.isEmpty()) {
+            String lower = mVideoDecoderName.toLowerCase(Locale.US);
+            boolean sw = lower.startsWith("c2.android.") || lower.startsWith("omx.google.") || lower.contains(".sw.");
+            info.append("decoder: ").append(sw ? "[SW] " : "[HW] ").append(mVideoDecoderName).append('\n');
+        } else {
+            info.append("decoder: [auto]\n");
+        }
+
+        if (mSurfaceSupplier != null) {
+            info.append("surface: ").append(mSurfaceSupplier.get()).append('\n');
+        }
 
         appendFormat(info, "video", mPlayer.getVideoFormat());
         appendFormat(info, "audio", mPlayer.getAudioFormat());
+        info.append("audio path: ").append(AudioPathMonitor.badge()).append('\n');
 
         DecoderCounters counters = mPlayer.getVideoDecoderCounters();
         if (counters != null) {
             counters.ensureUpdated();
+            int dropped = Math.max(counters.droppedBufferCount, mTotalDroppedFrames);
             info.append("dropped/rendered: ")
-                    .append(counters.droppedBufferCount).append('/')
+                    .append(dropped).append('/')
                     .append(counters.renderedOutputBufferCount).append('\n');
+        } else if (mTotalDroppedFrames > 0) {
+            info.append("dropped: ").append(mTotalDroppedFrames).append('\n');
         }
 
         info.append("bandwidth est: ")
@@ -100,8 +151,10 @@ public class Media3DebugInfoManager {
         info.append(format.id != null ? format.id : "?")
                 .append(' ').append(format.codecs != null ? format.codecs : format.sampleMimeType);
         if (format.width > 0) {
-            info.append(' ').append(format.width).append('x').append(format.height)
-                    .append('@').append(Math.round(format.frameRate));
+            info.append(' ').append(format.width).append('x').append(format.height);
+            if (format.frameRate > 0) {
+                info.append('@').append(Math.round(format.frameRate)).append("fps");
+            }
         }
         if (format.bitrate > 0) {
             info.append(' ').append(format.bitrate / 1000).append(" kbps");

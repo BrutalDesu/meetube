@@ -1,5 +1,6 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 apply from: gradle.ext.sharedModulesConstants
+ext.media3Version = '1.11.1'
 
 // NOT working
 // Running 'gradle wrapper' will generate gradlew
@@ -10,6 +11,7 @@ wrapper {
 
 buildscript {
     apply from: gradle.ext.sharedModulesConstants
+ext.media3Version = '1.11.1'
 
     repositories {
         google()

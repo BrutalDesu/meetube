@@ -320,6 +320,9 @@ final class PlayerPages {
                         com.newtube.mobile.player.Media3PlayerController.applyHdrSetting(context);
                     }));
         }
+        rows.add(SettingsRow.toggle(context.getString(R.string.mobile_settings_texture_fallback),
+                context.getString(R.string.mobile_settings_texture_fallback_summary),
+                tweaks::isTextureViewEnabled, tweaks::setTextureViewEnabled));
 
         rows.add(SettingsRow.note(context.getString(R.string.mobile_settings_quality_data_saver_note)));
 

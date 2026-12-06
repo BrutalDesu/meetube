@@ -152,8 +152,9 @@ public final class MeeTuneBitPerfect {
         Context app = context.getApplicationContext();
         return new ForwardingAudioSink(sink) {
             @Override
-            public void configure(Format inputFormat, int specifiedBufferSize, @Nullable int[] outputChannels)
+            public void configure(AudioSinkConfig config)
                     throws ConfigurationException {
+                Format inputFormat = config.format;
                 boolean bitPerfect = false;
                 boolean usbHighRate = false;
                 AudioDeviceInfo dac = connectedUsbDac(app);
@@ -172,7 +173,7 @@ public final class MeeTuneBitPerfect {
                         dac != null && dac.getProductName() != null ? dac.getProductName().toString() : null,
                         usbHighRate,
                         bitPerfect);
-                super.configure(inputFormat, specifiedBufferSize, outputChannels);
+                super.configure(config);
             }
         };
     }

@@ -469,6 +469,8 @@
     <string name="mobile_settings_quality_data_saver">Saves data</string>
     <string name="mobile_settings_hdr">HDR video</string>
     <string name="mobile_settings_hdr_summary">Plays HDR videos in HDR, brighter and with richer colour. Uses more data. Applies to the next video you open</string>
+    <string name="mobile_settings_texture_fallback">TextureView video fallback</string>
+    <string name="mobile_settings_texture_fallback_summary">Use GPU TextureView instead of zero-copy SurfaceView (enable only for compatibility if overlays flicker)</string>
     <string name="mobile_settings_loudness">Even out loudness</string>
     <string name="mobile_settings_loudness_summary">Turns loud videos down to YouTube\'s normal level</string>
     <string name="mobile_settings_player_volume">Player volume</string>
