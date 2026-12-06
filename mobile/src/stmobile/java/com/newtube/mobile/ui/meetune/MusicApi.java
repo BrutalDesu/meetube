@@ -85,6 +85,8 @@ final class MusicApi {
         /** A download still coming (MeeTune's Downloads): how far, 0..100, and how fast; -1 for none. */
         int downloadPercent = -1;
         String downloadSpeed;
+        /** Optional lossless / Hi-Res badge shown on external addon tracks (e.g. FLAC 24-bit/96 kHz). */
+        @Nullable String qualityBadge;
 
         boolean playable() {
             return videoId != null;

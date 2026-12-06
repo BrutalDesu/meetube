@@ -547,6 +547,19 @@ public class Media3PlayerController implements Player.Listener {
 
     public void openUrlList(List<String> urlList) {
         mReadinessAnswer = null;
+        if (urlList != null && urlList.size() == 1
+                && com.newtube.mobile.addons.AddonModels.isAddonUri(urlList.get(0))) {
+            final String addonUri = urlList.get(0);
+            openMediaSourceOffMain(() -> {
+                try {
+                    return mMediaSourceFactory.fromAddonUri(addonUri);
+                } catch (Exception e) {
+                    Log.e(TAG, "Failed to resolve addon URI: " + e);
+                    return null;
+                }
+            }, "addon", new SourceBuildTiming());
+            return;
+        }
         // MEETUBE(subtitles): a downloaded video's saved track rides along, shown from the start.
         java.io.File subtitle = urlList != null && urlList.size() == 1 && !urlList.get(0).startsWith("http")
                 ? com.newtube.mobile.downloads.DownloadSubtitles.find(mContext, getVideoId()) : null;
@@ -653,6 +666,9 @@ public class Media3PlayerController implements Player.Listener {
         }
 
         resetPlayerState(); // same video-artifact fix as the legacy controller
+        if (!"addon".equals(netPathType)) {
+            AudioPathMonitor.clearAddonStreamHint();
+        }
         mSabrSourceActive = "sabr-vod".equals(netPathType);
 
         if (mTrackAdapter != null) {

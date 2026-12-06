@@ -173,4 +173,31 @@ final class MeeTuneLocal {
         if (!shelf.items.isEmpty()) shelves.add(shelf);
         return shelves;
     }
+
+    /** Searches on-device indexed tracks across title, artist, and album. Off the main thread. */
+    static List<MusicApi.Shelf> search(Context context, String query) {
+        List<MusicApi.Shelf> all = songs(context);
+        if (all.isEmpty()) {
+            return all;
+        }
+        String needle = query.trim().toLowerCase(Locale.ROOT);
+        MusicApi.Shelf hits = new MusicApi.Shelf();
+        hits.title = context.getString(com.liskovsoft.smartyoutubetv2.tv.R.string.meetune_local);
+        for (MusicApi.Item item : all.get(0).items) {
+            if (containsIgnoreCase(item.title, needle)
+                    || containsIgnoreCase(item.artist, needle)
+                    || containsIgnoreCase(item.album, needle)) {
+                hits.items.add(item);
+            }
+        }
+        List<MusicApi.Shelf> out = new ArrayList<>();
+        if (!hits.items.isEmpty()) {
+            out.add(hits);
+        }
+        return out;
+    }
+
+    private static boolean containsIgnoreCase(@Nullable String text, String needleLower) {
+        return text != null && text.toLowerCase(Locale.ROOT).contains(needleLower);
+    }
 }

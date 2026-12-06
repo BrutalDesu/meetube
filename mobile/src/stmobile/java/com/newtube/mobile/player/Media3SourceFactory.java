@@ -1239,6 +1239,34 @@ public class Media3SourceFactory {
         return "content".equals(scheme) || "file".equals(scheme);
     }
 
+    /**
+     * Resolves an external Hi-Res addon track ({@code addon://provider/track}) on a background thread,
+     * attaches per-stream HTTP headers, publishes lossless/Hi-Res stream hints to
+     * {@link AudioPathMonitor}, and builds a direct {@link ProgressiveMediaSource}.
+     */
+    @Nullable
+    MediaSource fromAddonUri(String addonUri) throws IOException {
+        com.newtube.mobile.addons.AddonModels.StreamResolution res =
+                com.newtube.mobile.addons.AddonRegistry.instance(mContext).resolveTrackStream(addonUri);
+        if (res == null || res.url.isEmpty()) {
+            return null;
+        }
+        AudioPathMonitor.setAddonStreamHint(res.codecLabel, res.sampleRateHz, res.bitDepth);
+        OkHttpDataSource.Factory factory = new OkHttpDataSource.Factory(mMediaOkHttpClient)
+                .setUserAgent(USER_AGENT)
+                .setTransferListener(mBandwidthMeter);
+        if (!res.headers.isEmpty()) {
+            factory.setDefaultRequestProperties(res.headers);
+        }
+        MediaItem.Builder item = new MediaItem.Builder().setUri(Uri.parse(res.url));
+        if (res.mimeType != null && !res.mimeType.isEmpty()) {
+            item.setMimeType(res.mimeType);
+        }
+        return new ProgressiveMediaSource.Factory(factory)
+                .setLoadErrorHandlingPolicy(newLoadErrorPolicy())
+                .createMediaSource(item.build());
+    }
+
     /** DASH (generated) + extended-quality HLS in one source. */
     @Nullable
     MediaSource fromMerged(MediaItemFormatInfo formatInfo, String hlsPlaylistUrl) {

@@ -243,7 +243,7 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
             List<MusicApi.Item> playable = new ArrayList<>();
             for (MusicApi.Item item : shelf.items) {
                 if (!item.playable()) continue;
-                if (item.artist != null) item.subtitle = item.artist;
+                if (item.artist != null && item.qualityBadge == null) item.subtitle = item.artist;
                 playable.add(item);
             }
             if (shelf.title != null && !shelf.title.isEmpty()) {
@@ -583,6 +583,12 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         }
         View badge = view.findViewById(R.id.meetune_explicit);
         if (badge != null) badge.setVisibility(item.explicit ? View.VISIBLE : View.GONE);
+        TextView quality = view.findViewById(R.id.meetune_quality_badge);
+        if (quality != null) {
+            boolean hasQuality = item.qualityBadge != null && !item.qualityBadge.isEmpty();
+            quality.setText(item.qualityBadge);
+            quality.setVisibility(hasQuality ? View.VISIBLE : View.GONE);
+        }
         View card = view.findViewById(R.id.meetune_art_card);
         if (card instanceof MaterialCardView) { // an artist round, the rest as the layout has them (rows are reused)
             MaterialCardView cover = (MaterialCardView) card;

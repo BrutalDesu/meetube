@@ -738,6 +738,10 @@ public final class MeeTune {
             video.localUri = null;
             return;
         }
+        if (com.newtube.mobile.addons.AddonModels.isAddonUri(video.videoId)) {
+            video.localUri = video.videoId;
+            return;
+        }
         if (MeeTuneLocal.is(video.videoId)) { // a song on the phone (Library's Phone music)
             video.localUri = MeeTuneLocal.uri(video.videoId);
             return;
@@ -810,7 +814,8 @@ public final class MeeTune {
         long heard = android.os.SystemClock.elapsedRealtime() - sPlayingSince;
         sPlayingId = id;
         sPlayingSince = android.os.SystemClock.elapsedRealtime();
-        if (before == null || heard >= 30_000 || MeeTuneLocal.is(before)) return;
+        if (before == null || heard >= 30_000 || MeeTuneLocal.is(before)
+                || com.newtube.mobile.addons.AddonModels.isAddonUri(before)) return;
         AVOID.add(before);
         try {
             org.json.JSONArray old = new org.json.JSONArray(prefs(context).getString("skips", "[]"));
@@ -891,7 +896,7 @@ public final class MeeTune {
         loadAvoid(activity);
         noteSkip(activity, id);
         played(id);
-        if (MeeTuneLocal.is(id)) return; // a song on the phone has no YouTube Music radio
+        if (MeeTuneLocal.is(id) || com.newtube.mobile.addons.AddonModels.isAddonUri(id)) return; // no YouTube Music radio on local/addon songs
         MusicApi.Item known = ITEMS.get(id);
         boolean knowsSong = known != null && known.albumId != null && known.artistId != null;
         // A new queue only when this one runs out: another fetched mid-queue (for a song's album) is

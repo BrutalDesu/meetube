@@ -96,6 +96,19 @@
     </LinearLayout>
 
     <TextView
+        android:id="@+id/meetune_quality_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:background="#26F5B841"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="2dp"
+        android:textColor="#F5B841"
+        android:textSize="10sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/meetune_duration"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

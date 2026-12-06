@@ -114,7 +114,7 @@ final class MeeTuneSettings {
         }
     }
 
-    private void rebuild() {
+    void rebuild() {
         mRoot.removeAllViews();
         build();
     }
@@ -534,6 +534,8 @@ final class MeeTuneSettings {
 
     /** Optional services and downloads for MeeTune. */
     private void addOns() {
+        AddonSettingsUi.render(this, mActivity);
+        header(R.string.meetune_set_addons);
         LinearLayout card = card();
         boolean signedIn = MeeTuneSpotify.signedIn();
         row(card, R.drawable.ic_meetune_addon, getString(R.string.meetune_spotify),
@@ -661,7 +663,7 @@ final class MeeTuneSettings {
     private TextView mLastHeader;
 
     /** A row whose summary explains it (not a value): the explanation waits behind a small i after its name. */
-    private View tip(LinearLayout card, int icon, String title, String hint, @Nullable Boolean checked,
+    View tip(LinearLayout card, int icon, String title, String hint, @Nullable Boolean checked,
                      boolean chevron, View.OnClickListener onClick) {
         View row = row(card, icon, title, hint, checked, chevron, onClick);
         View summary = row.findViewById(R.id.settings_row_summary);
@@ -1130,7 +1132,7 @@ final class MeeTuneSettings {
     // ------------------------------------------------------------------------------ MeeTube's settings look
 
     /** A run of rows on MeeTube's settings glass card, inset and rounded as its cards are. */
-    private LinearLayout card() {
+    LinearLayout card() {
         LinearLayout card = new LinearLayout(mActivity);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(new AccentCard(mActivity));
@@ -1160,7 +1162,7 @@ final class MeeTuneSettings {
     }
 
     /** A settings row: icon, title, summary, then a switch ({@code checked} not null) or a chevron. */
-    private View row(LinearLayout card, int icon, String title, @Nullable String summary, @Nullable Boolean checked,
+    View row(LinearLayout card, int icon, String title, @Nullable String summary, @Nullable Boolean checked,
                      boolean chevron, View.OnClickListener onClick) {
         View row = mInflater.inflate(R.layout.item_mobile_settings_row, card, false);
         ImageView iconView = row.findViewById(R.id.settings_row_icon);
@@ -1192,14 +1194,14 @@ final class MeeTuneSettings {
         return row;
     }
 
-    private void header(int text) {
+    void header(int text) {
         TextView header = (TextView) mInflater.inflate(R.layout.item_mobile_settings_header, mRoot, false);
         header.setText(text);
         mRoot.addView(header);
         mLastHeader = header;
     }
 
-    private void note(int text) {
+    void note(int text) {
         TextView note = (TextView) mInflater.inflate(R.layout.item_mobile_settings_note, mRoot, false);
         note.setText(text);
         mRoot.addView(note);
@@ -1212,7 +1214,7 @@ final class MeeTuneSettings {
         }
     }
 
-    private View divider() {
+    View divider() {
         View line = new View(mActivity);
         line.setBackgroundColor(ContextCompat.getColor(mActivity, R.color.mobile_color_divider));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1) / 2));

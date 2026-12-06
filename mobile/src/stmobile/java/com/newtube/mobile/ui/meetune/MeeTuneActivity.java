@@ -514,7 +514,9 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         }
         if (search) {
             if (page.rows == null) {
-                mAdapter.setRows(new ArrayList<>());
+                List<MeeTuneAdapter.Row> empty = new ArrayList<>();
+                empty.add(MeeTuneAdapter.viewRow(sourceRow()));
+                mAdapter.setRows(empty);
                 message(getString(R.string.meetune_search_empty), null, null);
             } else {
                 render(page);
@@ -795,6 +797,13 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
 
     @Nullable
     private String mQuery;
+    /** Search source chip: 0 = YouTube, 1 = Local, 2+ = enabled external addon index. */
+    private int mSearchSource;
+    @Nullable
+    private com.newtube.mobile.ui.common.GlassChipTrack mSourceChips;
+    @Nullable
+    private View mSourceRow;
+    private final List<com.newtube.mobile.addons.MusicAddonProvider> mSearchProviders = new ArrayList<>();
     /** Search's chip: an index of {@link MusicApi#FILTERS}. */
     private int mFilter;
     @Nullable
@@ -954,17 +963,95 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         return mFilterRow;
     }
 
+    private View sourceRow() {
+        mSearchProviders.clear();
+        mSearchProviders.addAll(com.newtube.mobile.addons.AddonRegistry.instance(this).enabledProviders());
+        List<String> labels = new ArrayList<>();
+        labels.add(getString(R.string.meetune_search_source_youtube));
+        labels.add(getString(R.string.meetune_search_source_local));
+        for (com.newtube.mobile.addons.MusicAddonProvider p : mSearchProviders) {
+            labels.add(p.name());
+        }
+        if (mSearchSource >= labels.size()) {
+            mSearchSource = 0;
+        }
+        if (mSourceRow == null) {
+            android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+            frame.setPadding(MeeTuneAdapter.dp(this, 14), MeeTuneAdapter.dp(this, 4), MeeTuneAdapter.dp(this, 14),
+                    MeeTuneAdapter.dp(this, 4));
+            frame.setClipToPadding(false);
+            mSourceChips = new com.newtube.mobile.ui.common.GlassChipTrack(this);
+            mSourceChips.setGlassSource(null);
+            mSourceChips.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View v) {
+                    mSourceChips.setSelected(-1);
+                    mSourceChips.setSelected(mSearchSource);
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(View v) {
+                }
+            });
+            mSourceChips.setOnPicked(index -> {
+                if (index == mSearchSource) return;
+                Haptics.click(mSourceChips);
+                mSearchSource = index;
+                if (mQuery != null && !mQuery.isEmpty()) {
+                    runSearch(mQuery);
+                } else if (current() == mTabs[SEARCH]) {
+                    show(mTabs[SEARCH], false);
+                }
+            });
+            frame.addView(mSourceChips, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, MeeTuneAdapter.dp(this, 44)));
+            mSourceRow = frame;
+        }
+        mSourceChips.setChips(labels);
+        mSourceChips.setSelected(mSearchSource);
+        return mSourceRow;
+    }
+
     private void runSearch(String query) {
         closeSuggestions();
         Page page = mTabs[SEARCH];
         int generation = ++mGeneration;
+        View sRow = sourceRow();
+        final int sourceIdx = mSearchSource;
+        final com.newtube.mobile.addons.MusicAddonProvider addonProvider =
+                sourceIdx >= 2 && (sourceIdx - 2) < mSearchProviders.size()
+                        ? mSearchProviders.get(sourceIdx - 2) : null;
         List<MeeTuneAdapter.Row> waiting = new ArrayList<>();
-        waiting.add(MeeTuneAdapter.viewRow(filterRow())); // the chips stay while it loads
+        waiting.add(MeeTuneAdapter.viewRow(sRow));
+        if (sourceIdx == 0) {
+            waiting.add(MeeTuneAdapter.viewRow(filterRow())); // YouTube filter chips when YouTube source active
+        }
         mAdapter.setRows(waiting);
         mMessage.setVisibility(View.GONE);
         mProgress.setVisibility(View.VISIBLE);
         String filter = MusicApi.FILTERS[mFilter];
-        MeeTune.run(this, () -> MeeTuneAdapter.searchRows(MusicApi.search(this, query, filter)), (rows, error) -> {
+        MeeTune.run(this, () -> {
+            if (sourceIdx == 1) {
+                return MeeTuneAdapter.searchRows(MeeTuneLocal.search(this, query));
+            }
+            if (addonProvider != null) {
+                List<com.newtube.mobile.addons.AddonModels.AddonTrack> tracks = addonProvider.search(query, 30);
+                MusicApi.Shelf shelf = new MusicApi.Shelf();
+                shelf.title = addonProvider.name();
+                com.newtube.mobile.addons.AddonRegistry registry =
+                        com.newtube.mobile.addons.AddonRegistry.instance(this);
+                for (com.newtube.mobile.addons.AddonModels.AddonTrack t : tracks) {
+                    registry.cacheTrack(t);
+                    shelf.items.add(addonTrackToItem(t));
+                }
+                List<MusicApi.Shelf> shelves = new ArrayList<>();
+                if (!shelf.items.isEmpty()) {
+                    shelves.add(shelf);
+                }
+                return MeeTuneAdapter.searchRows(shelves);
+            }
+            return MeeTuneAdapter.searchRows(MusicApi.search(this, query, filter));
+        }, (rows, error) -> {
             if (generation != mGeneration) return;
             mProgress.setVisibility(View.GONE);
             if (rows == null) {
@@ -972,11 +1059,35 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
                 return;
             }
             if (!rows.isEmpty()) com.newtube.mobile.ui.common.Haptics.loaded(mList);
-            rows.add(0, MeeTuneAdapter.viewRow(filterRow()));
+            rows.add(0, MeeTuneAdapter.viewRow(sourceRow()));
+            if (sourceIdx == 0) {
+                rows.add(1, MeeTuneAdapter.viewRow(filterRow()));
+            }
             page.rows = rows;
             page.scroll = null;
-            if (current() == page) render(page);
+            if (current() == page) {
+                render(page);
+                if (sourceIdx == 1 && !MeeTuneLocal.allowed(this)) {
+                    message(getString(R.string.meetune_local_permission_search), null, null);
+                }
+            }
         });
+    }
+
+    private static MusicApi.Item addonTrackToItem(com.newtube.mobile.addons.AddonModels.AddonTrack track) {
+        MusicApi.Item item = new MusicApi.Item();
+        item.kind = MusicApi.SONG;
+        item.videoId = track.addonUri();
+        item.title = track.title;
+        item.artist = track.artist;
+        item.album = track.album;
+        item.subtitle = track.album != null && !track.album.isEmpty()
+                ? track.artist + " \u2022 " + track.album
+                : track.artist;
+        item.art = track.artUrl;
+        item.duration = com.newtube.mobile.addons.AddonModels.formatDuration(track.durationMs);
+        item.qualityBadge = track.effectiveQualityLabel();
+        return item;
     }
 
     private void showBackdrop(@Nullable String art) {
@@ -1014,7 +1125,14 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         boolean list = trackRun(page.rows)[1] - trackRun(page.rows)[0] > 1 && head(page.rows) != null;
         mSort.setVisibility(list ? View.VISIBLE : View.GONE);
         if (list) mSettings.setVisibility(View.VISIBLE); // the avatar beside Sort, as on Home
-        if (page.rows.isEmpty()) {
+        boolean hasContent = false;
+        for (MeeTuneAdapter.Row r : page.rows) {
+            if (r.type != MeeTuneAdapter.VIEW) {
+                hasContent = true;
+                break;
+            }
+        }
+        if (!hasContent) {
             message(getString(R.string.meetune_empty), null, null);
         } else {
             mMessage.setVisibility(View.GONE);

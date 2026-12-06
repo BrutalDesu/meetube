@@ -457,4 +457,32 @@
     </plurals>
     <string name="meetune_excluded_folders_empty">No music folders found on this phone</string>
     <string name="meetune_excluded_folders_permission">Open Phone music in Library first to grant audio access</string>
+    <!-- External Hi-Res Add-ons -->
+    <string name="meetune_search_source_youtube">YouTube</string>
+    <string name="meetune_search_source_local">Local</string>
+    <string name="meetune_local_permission_search">Allow audio access in Library \u2192 Phone music to search local songs</string>
+    <string name="meetune_addons_hires_header">External Hi-Res add-ons</string>
+    <string name="meetune_addons_hires_note">Connect OpenSubsonic/Navidrome servers or community REST/JSON manifests to stream lossless FLAC and Hi-Res audio into TuneDAC\u2019s DSP and USB DAC pipeline.</string>
+    <string name="meetune_addon_add_subsonic">Add OpenSubsonic / Navidrome</string>
+    <string name="meetune_addon_add_subsonic_summary">Connect a personal lossless server with salted token authentication</string>
+    <string name="meetune_addon_add_rest">Add Custom REST / JSON source</string>
+    <string name="meetune_addon_add_rest_summary">Configure a template REST endpoint with custom bearer auth</string>
+    <string name="meetune_addon_install_url">Install from Manifest URL</string>
+    <string name="meetune_addon_install_url_summary">Download and register a remote JSON addon manifest</string>
+    <string name="meetune_addon_install_json">Install from JSON Manifest</string>
+    <string name="meetune_addon_install_json_summary">Paste a local JSON addon definition</string>
+    <string name="meetune_addon_manage_all">Manage installed sources</string>
+    <string name="meetune_addon_manage_all_summary">Test connection, edit credentials, change priority order, or remove</string>
+    <string name="meetune_addon_status_enabled">Enabled</string>
+    <string name="meetune_addon_status_disabled">Disabled</string>
+    <string name="meetune_addon_test_connection">Test connection</string>
+    <string name="meetune_addon_test_ok">Connected to %1$s (%2$d ms)</string>
+    <string name="meetune_addon_test_failed">Connection to %1$s failed: %2$s</string>
+    <string name="meetune_addon_edit">Edit server &amp; credentials</string>
+    <string name="meetune_addon_view_json">View JSON manifest</string>
+    <string name="meetune_addon_move_up">Move priority up</string>
+    <string name="meetune_addon_move_down">Move priority down</string>
+    <string name="meetune_addon_remove">Remove add-on</string>
+    <string name="meetune_addon_installed">Installed %1$s</string>
+    <string name="meetune_addon_install_failed">Could not install add-on: %1$s</string>
 </resources>
