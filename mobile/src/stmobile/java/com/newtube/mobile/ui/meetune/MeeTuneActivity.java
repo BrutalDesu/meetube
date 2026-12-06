@@ -195,8 +195,7 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
             if (topFrost.getTranslationY() != slide) topFrost.setTranslationY(slide);
             return true;
         });
-        if (android.os.Build.VERSION.SDK_INT >= 31
-                && !com.newtube.mobile.ui.common.PerformanceMode.isEnabled(this)) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
             float blur = MeeTuneAdapter.dp(this, 40);
             findViewById(R.id.meetune_backdrop).setRenderEffect(
                     android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.CLAMP));

@@ -227,7 +227,6 @@ public class MobileMainApplication extends MainApplication {
         // Keep ALL existing TV init: Conscrypt, GlobalPreferences, multidex, the
         // global exception handler and every other View->Activity mapping.
         super.onCreate();
-        com.newtube.mobile.ui.common.PerformanceMode.init(this);
         com.newtube.mobile.dsp.DspLifecycle.install(this);
         com.newtube.mobile.player.Media3PlayerController.applyHdrSetting(this); // MEETUBE(issue #35)
         // MEETUBE(glass): which screen a sheet in its own activity frosts.

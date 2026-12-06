@@ -82,12 +82,8 @@ final class AppPages {
                 context.getString(R.string.mobile_settings_indian_counts_summary),
                 () -> CountStyle.isIndian(context), on -> CountStyle.setIndian(context, on)).needsRestart());
 
-        // MEETUBE(performance): every screen at the display's top refresh rate + Solid UI mode.
+        // MEETUBE(performance): every screen at the display's top refresh rate.
         rows.add(SettingsRow.header(context.getString(R.string.mobile_settings_performance)));
-        rows.add(Tiles.toggle(SettingsRow.toggle(context.getString(R.string.mobile_settings_performance_mode),
-                context.getString(R.string.mobile_settings_performance_mode_summary),
-                () -> com.newtube.mobile.ui.common.PerformanceMode.isEnabled(context),
-                on -> com.newtube.mobile.ui.common.PerformanceMode.setEnabled(context, on)), Tiles.FX_GLASS));
         rows.add(SettingsRow.toggle(context.getString(R.string.mobile_settings_high_refresh),
                 context.getString(R.string.mobile_settings_high_refresh_summary,
                         com.newtube.mobile.ui.common.HighRefresh.topRate(context)),
@@ -778,11 +774,6 @@ final class AppPages {
     /** Customize > Effects: glass, glows, sounds and vibration. */
     static SettingsPages.Page customizeEffects(Context context) {
         List<SettingsRow> rows = new ArrayList<>();
-
-        rows.add(Tiles.toggle(SettingsRow.toggle(context.getString(R.string.mobile_settings_performance_mode),
-                context.getString(R.string.mobile_settings_performance_mode_summary),
-                () -> com.newtube.mobile.ui.common.PerformanceMode.isEnabled(context),
-                on -> com.newtube.mobile.ui.common.PerformanceMode.setEnabled(context, on)), Tiles.FX_GLASS));
 
         // MEETUBE(glass): the lens shader runs every frame something scrolls under the glass.
         rows.add(Tiles.toggle(SettingsRow.toggle(context.getString(R.string.mobile_settings_liquid_glass),

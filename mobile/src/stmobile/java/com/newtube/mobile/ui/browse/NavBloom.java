@@ -265,8 +265,7 @@ public final class NavBloom extends Drawable {
                 ColorStateList color = ColorStateList.valueOf(ColorUtils.blendARGB(rest, mColor, light));
                 item.setIconTintList(color);
                 item.setTextColor(color);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                        && !com.newtube.mobile.ui.common.PerformanceMode.isEnabled(mBar.getContext())) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     float radius = maxBlur * near * speed;
                     item.setRenderEffect(radius < 0.5f ? null
                             : RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP));

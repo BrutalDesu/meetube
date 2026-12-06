@@ -822,8 +822,7 @@ public class VideoCardAdapter extends ListAdapter<Video, RecyclerView.ViewHolder
             com.newtube.mobile.downloads.DownloadItem item = video.isPendingDownload() && mDownloadProgress != null
                     ? com.newtube.mobile.downloads.DownloadRegistry.instance(itemView.getContext()).find(video.downloadId) : null;
             boolean coming = item != null && !item.isFailed() && !item.isDone();
-            boolean frost = coming && android.os.Build.VERSION.SDK_INT >= 31
-                    && !com.newtube.mobile.ui.common.PerformanceMode.isEnabled(itemView.getContext());
+            boolean frost = coming && android.os.Build.VERSION.SDK_INT >= 31;
             mThumbnail.setAlpha(video.isPendingDownload() && !frost ? 0.4f : 1f);
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 float r = 12 * itemView.getResources().getDisplayMetrics().density;

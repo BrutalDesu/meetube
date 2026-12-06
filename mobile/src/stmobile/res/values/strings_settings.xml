@@ -860,6 +860,4 @@
     <string name="mobile_usb_bit_perfect_warning_title">Enable USB Bit-Perfect Mode?</string>
     <string name="mobile_usb_bit_perfect_warning_body">Direct hardware DAC output bypasses TuneDAC\u2019s 64-bit Rust parametric EQ, AutoEq headphone calibration, spatial audio, karaoke, and software volume boost so Hi-Res PCM reaches your DAC untouched. Check your DAC volume before starting playback.</string>
     <string name="mobile_usb_bit_perfect_enable">Enable Bit-Perfect</string>
-    <string name="mobile_settings_performance_mode">Performance Mode (Solid UI &amp; Reduce Blurs)</string>
-    <string name="mobile_settings_performance_mode_summary">Disable live GPU blurs, glass shaders, ambient glow, and blur transitions for smoother 60/120 Hz scrolling</string>
 </resources>

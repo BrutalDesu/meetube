@@ -889,13 +889,7 @@ final class MeeTuneSettings {
         pictured(Tiles.MT_MINI_LIKE, row(card, 0, getString(R.string.meetune_mini_like), getString(R.string.meetune_mini_like_summary),
                 MeeTune.miniLike(mActivity), false, v -> MeeTune.setMiniLike(mActivity, !MeeTune.miniLike(mActivity))),
                 () -> MeeTune.miniLike(mActivity));
-        // MeeTube's Performance Mode (Solid UI / Reduce Blurs) & High performance mode.
-        pictured(Tiles.FX_GLASS, row(card, 0, getString(R.string.mobile_settings_performance_mode),
-                getString(R.string.mobile_settings_performance_mode_summary),
-                com.newtube.mobile.ui.common.PerformanceMode.isEnabled(mActivity), false,
-                v -> com.newtube.mobile.ui.common.PerformanceMode.setEnabled(mActivity,
-                        !com.newtube.mobile.ui.common.PerformanceMode.isEnabled(mActivity))),
-                () -> com.newtube.mobile.ui.common.PerformanceMode.isEnabled(mActivity));
+        // MeeTube's High performance mode (one setting for both): the display's top refresh rate.
         pictured(Tiles.MT_HIGH_REFRESH, row(card, 0, getString(R.string.mobile_settings_high_refresh),
                 mActivity.getString(R.string.mobile_settings_high_refresh_summary,
                         com.newtube.mobile.ui.common.HighRefresh.topRate(mActivity)),

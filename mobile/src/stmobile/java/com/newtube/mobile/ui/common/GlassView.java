@@ -201,7 +201,7 @@ public class GlassView extends FrameLayout {
     @Nullable private Object mHighlight;
 
     private final ViewTreeObserver.OnPreDrawListener mTrackPosition = () -> {
-        if (!PerformanceMode.isEnabled(getContext()) && mSource != null && hasMoved()) {
+        if (mSource != null && hasMoved()) {
             invalidate(); // re-record at the new offset
         }
         return true;
@@ -213,7 +213,7 @@ public class GlassView extends FrameLayout {
      * a smear trailing the page). Any scroll in the window re-records it.
      */
     private final ViewTreeObserver.OnScrollChangedListener mTrackScroll = () -> {
-        if (!PerformanceMode.isEnabled(getContext()) && mSource != null) {
+        if (mSource != null) {
             invalidate();
         }
     };
@@ -247,11 +247,9 @@ public class GlassView extends FrameLayout {
         });
         setClipToOutline(true);
 
-        if (!PerformanceMode.isEnabled(context)) {
-            mNoisePaint.setShader(new BitmapShader(noise(), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
-            mNoisePaint.setAlpha(NOISE_ALPHA);
-            setUpRim(mRimPaint, mDensity);
-        }
+        mNoisePaint.setShader(new BitmapShader(noise(), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
+        mNoisePaint.setAlpha(NOISE_ALPHA);
+        setUpRim(mRimPaint, mDensity);
     }
 
     /** Kyant's Highlight.Default: a 0.5dp line (stroked 1dp across the edge), softened by 0.25dp. */
@@ -466,9 +464,8 @@ public class GlassView extends FrameLayout {
         if (!mGlassShown) {
             return;
         }
-        boolean perfMode = PerformanceMode.isEnabled(getContext());
         boolean live = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && mNode != null && mSource != null
-                && !BatterySaver.lite() && !perfMode // MEETUBE(issue #93)
+                && !BatterySaver.lite() // MEETUBE(issue #93): the tint alone
                 && mSource.node != null && canvas.isHardwareAccelerated() && getWidth() > 0 && getHeight() > 0;
         // The frost (not the bar's children) in a layer, so its bottom can be faded out below.
         int faded = mFadeBottom > 0 ? canvas.saveLayer(0, 0, getWidth(), getHeight(), null) : -1;
@@ -481,7 +478,7 @@ public class GlassView extends FrameLayout {
             mTintPaint.setColor((mTint & 0x00FFFFFF) | (FALLBACK_ALPHA << 24));
         }
         canvas.drawRect(0, 0, getWidth(), getHeight(), mTintPaint);
-        if (mLiquid && !perfMode) {
+        if (mLiquid) {
             // MEETUBE(amoled): only the floating glass is grainy - the flat top bar stays true black.
             canvas.drawRect(0, 0, getWidth(), getHeight(), mNoisePaint);
             if (mRimOn) {

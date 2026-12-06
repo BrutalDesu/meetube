@@ -61,8 +61,7 @@ final class CoverGlow extends RecyclerView.ItemDecoration {
 
     @Override
     public void onDraw(@NonNull Canvas canvas, @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
-        if (com.newtube.mobile.ui.common.PerformanceMode.isEnabled(parent.getContext())
-                || !MeeTune.coverGlow(parent.getContext())) return;
+        if (!MeeTune.coverGlow(parent.getContext())) return;
         for (int i = 0; i < parent.getChildCount(); i++) {
             draw(canvas, parent, parent.getChildAt(i));
         }

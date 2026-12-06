@@ -32,7 +32,7 @@ final class PlaylistBackdrop {
         mHost = host;
         mImage = image;
         image.setColorFilter(0x66000000, PorterDuff.Mode.SRC_ATOP);
-        if (Build.VERSION.SDK_INT >= 31 && !com.newtube.mobile.ui.common.PerformanceMode.isEnabled(host.getContext())) {
+        if (Build.VERSION.SDK_INT >= 31) {
             float blur = 32 * host.getResources().getDisplayMetrics().density;
             image.setRenderEffect(RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP));
         }
@@ -46,7 +46,7 @@ final class PlaylistBackdrop {
             return;
         }
         mUrl = url;
-        if (Build.VERSION.SDK_INT >= 31 || com.newtube.mobile.ui.common.PerformanceMode.isEnabled(mHost.getContext())) {
+        if (Build.VERSION.SDK_INT >= 31) {
             Glide.with(mImage).load(url).override(320, 180).centerCrop().into(mImage);
         } else {
             Glide.with(mImage).asBitmap().load(url).override(96, 54).transform(new TinyBlur()).into(mImage);
