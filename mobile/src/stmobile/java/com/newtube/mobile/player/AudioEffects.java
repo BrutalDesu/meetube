@@ -212,6 +212,7 @@ public final class AudioEffects {
         if (current != null) {
             current.syncSystemDsp();
             com.newtube.mobile.dsp.RustAudioEngine.get().syncDsp(current.mContext);
+            com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(current.mContext);
         }
     }
 

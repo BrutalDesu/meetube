@@ -45,6 +45,11 @@ public final class HeadphoneEq {
         return prefs(context).getString(KEY_NAME, "");
     }
 
+    @Nullable
+    public static String rawProfileText(Context context) {
+        return prefs(context).getString(KEY_PROFILE, null);
+    }
+
     /** True when native Rust AutoEq headphone correction is active and not bypassed. */
     public static boolean isActive(Context context) {
         load(context);

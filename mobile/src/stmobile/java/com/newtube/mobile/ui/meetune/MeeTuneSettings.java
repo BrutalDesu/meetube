@@ -357,6 +357,115 @@ final class MeeTuneSettings {
         tip(card, R.drawable.ic_player_volume_up, getString(R.string.meetune_loudness),
                 getString(R.string.meetune_loudness_summary), MeeTune.loudness(mActivity), false,
                 v -> MeeTune.setLoudness(mActivity, !MeeTune.loudness(mActivity)));
+
+        // Audiophile Rust DSP Stages & Per-Device Auto-Profiles (Step 3)
+        LinearLayout audiophileCard = card();
+        String[] bs2bLabels = {
+                getString(R.string.meetune_bs2b_off),
+                getString(R.string.meetune_bs2b_chumoy),
+                getString(R.string.meetune_bs2b_meier)
+        };
+        String[] bs2bNotes = {
+                getString(R.string.meetune_bs2b_off_summary),
+                getString(R.string.meetune_bs2b_chumoy_summary),
+                getString(R.string.meetune_bs2b_meier_summary)
+        };
+        int curBs2b = MeeTune.bs2bMode(mActivity);
+        row(audiophileCard, R.drawable.ic_player_headphones, getString(R.string.meetune_bs2b),
+                bs2bLabels[curBs2b], null, true,
+                v -> choose(getString(R.string.meetune_bs2b), bs2bLabels, bs2bNotes, curBs2b, picked -> {
+                    MeeTune.setBs2bMode(mActivity, picked);
+                    rebuild();
+                }));
+
+        audiophileCard.addView(divider());
+        tip(audiophileCard, R.drawable.ic_player_volume_up, getString(R.string.meetune_lufs_norm),
+                getString(R.string.meetune_lufs_norm_summary), MeeTune.lufsEnabled(mActivity), false,
+                v -> {
+                    MeeTune.setLufsEnabled(mActivity, !MeeTune.lufsEnabled(mActivity));
+                    rebuild();
+                });
+        if (MeeTune.lufsEnabled(mActivity)) {
+            audiophileCard.addView(divider());
+            String[] lufsLevels = {"-14 LUFS", "-16 LUFS", "-18 LUFS"};
+            float[] lufsVals = {-14.0f, -16.0f, -18.0f};
+            float curLufs = MeeTune.lufsTarget(mActivity);
+            int curIdx = Math.abs(curLufs + 14f) < 1f ? 0 : (Math.abs(curLufs + 18f) < 1f ? 2 : 1);
+            row(audiophileCard, R.drawable.ic_mobile_tune, getString(R.string.meetune_lufs_target),
+                    lufsLevels[curIdx], null, true,
+                    v -> choose(getString(R.string.meetune_lufs_target), lufsLevels, null, curIdx, picked -> {
+                        MeeTune.setLufsTarget(mActivity, lufsVals[picked]);
+                        rebuild();
+                    }));
+        }
+
+        // Partitioned FFT Impulse Response Convolver (.wav)
+        audiophileCard.addView(divider());
+        String irName = MeeTune.irFileName(mActivity);
+        row(audiophileCard, R.drawable.ic_player_equalizer, getString(R.string.meetune_ir_convolver),
+                irName.isEmpty() ? getString(R.string.meetune_ir_none)
+                        : mActivity.getString(R.string.meetune_ir_loaded, irName),
+                null, mActivity instanceof MeeTuneActivity, v -> {
+                    if (mActivity instanceof MeeTuneActivity) {
+                        ((MeeTuneActivity) mActivity).pickIrWav(this::rebuild);
+                    } else {
+                        MobileSnackbar.show(mActivity, R.string.meetune_ir_none);
+                    }
+                });
+        if (!irName.isEmpty()) {
+            audiophileCard.addView(divider());
+            tip(audiophileCard, R.drawable.ic_mobile_tune, getString(R.string.meetune_ir_enabled),
+                    getString(R.string.meetune_ir_enabled_summary), MeeTune.irEnabled(mActivity), false,
+                    v -> {
+                        MeeTune.setIrEnabled(mActivity, !MeeTune.irEnabled(mActivity));
+                        rebuild();
+                    });
+            audiophileCard.addView(divider());
+            LinearLayout wetRow = new LinearLayout(mActivity);
+            wetRow.setOrientation(LinearLayout.VERTICAL);
+            wetRow.setPadding(dp(20), dp(10), dp(20), dp(12));
+            TextView wetLabel = text(14, R.color.mobile_color_on_surface_secondary);
+            wetRow.addView(wetLabel);
+            GlassSlider wetSlider = new GlassSlider(mActivity);
+            wetSlider.setMax(100);
+            int curWet = Math.round(MeeTune.irWetMix(mActivity) * 100f);
+            wetSlider.setProgress(curWet);
+            wetLabel.setText(getString(R.string.meetune_ir_wet) + ": " + curWet + "%");
+            wetSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                    if (!fromUser) return;
+                    wetLabel.setText(getString(R.string.meetune_ir_wet) + ": " + progress + "%");
+                    MeeTune.setIrWetMix(mActivity, progress / 100f);
+                }
+                @Override public void onStartTrackingTouch(SeekBar s) { }
+                @Override public void onStopTrackingTouch(SeekBar s) { }
+            });
+            wetRow.addView(wetSlider);
+            audiophileCard.addView(wetRow);
+            audiophileCard.addView(divider());
+            row(audiophileCard, R.drawable.ic_meetune_delete, getString(R.string.meetune_ir_clear),
+                    irName, null, false, v -> {
+                        MeeTune.clearIrWav(mActivity);
+                        rebuild();
+                    });
+        }
+
+        // Per-Device Auto-Profile Switching
+        audiophileCard.addView(divider());
+        tip(audiophileCard, R.drawable.ic_player_headphones, getString(R.string.meetune_device_profile),
+                getString(R.string.meetune_device_profile_summary),
+                com.newtube.mobile.dsp.DeviceAudioProfileManager.isEnabled(mActivity), false,
+                v -> {
+                    boolean next = !com.newtube.mobile.dsp.DeviceAudioProfileManager.isEnabled(mActivity);
+                    com.newtube.mobile.dsp.DeviceAudioProfileManager.setEnabled(mActivity, next);
+                    rebuild();
+                });
+        audiophileCard.addView(divider());
+        row(audiophileCard, R.drawable.ic_mobile_tune, getString(R.string.meetune_device_active),
+                com.newtube.mobile.dsp.DeviceAudioProfileManager.getActiveDeviceLabel(),
+                null, false, v -> rebuild());
+
         header(R.string.meetune_set_playback);
         LinearLayout playback = card();
         tip(playback, R.drawable.ic_player_volume_up, getString(R.string.meetune_smooth_switch),

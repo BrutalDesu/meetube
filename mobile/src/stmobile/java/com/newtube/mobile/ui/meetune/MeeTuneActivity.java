@@ -1598,6 +1598,30 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
                 .setType("application/json").putExtra(Intent.EXTRA_TITLE, "MeeTune library.json"));
     }
 
+    @Nullable private Runnable mOnIrPicked;
+
+    private final ActivityResultLauncher<Intent> mPickIrWav = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                Uri file = result.getData() != null ? result.getData().getData() : null;
+                if (result.getResultCode() != RESULT_OK || file == null) return;
+                MeeTune.run(this, () -> MeeTune.importIrWavFromUri(this, file), (ok, error) -> {
+                    boolean loaded = Boolean.TRUE.equals(ok);
+                    com.newtube.mobile.ui.common.MobileSnackbar.show(this,
+                            loaded ? R.string.meetune_ir_convolver : R.string.meetune_ir_invalid);
+                    if (loaded && mOnIrPicked != null) {
+                        mOnIrPicked.run();
+                    }
+                });
+            });
+
+    void pickIrWav(@Nullable Runnable onDone) {
+        mOnIrPicked = onDone;
+        mPickIrWav.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("audio/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"audio/wav", "audio/x-wav", "application/octet-stream"}));
+    }
+
     /** Settings' Import library: a file exported before, merged in. */
     void importLibrary() {
         mImport.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"));

@@ -289,6 +289,27 @@
     <string name="meetune_bit_perfect_summary_none">Needs Android 14 or later</string>
     <string name="meetune_rust_engine">Rust Native Audio Engine (AAudio)</string>
     <string name="meetune_rust_engine_summary">Dual-deck 64-bit native engine over NDK AAudio Float32 with Symphonia lossless decoding for local and external Hi-Res tracks</string>
+    <string name="meetune_lufs_norm">True-Peak LUFS normalization</string>
+    <string name="meetune_lufs_norm_summary">ITU-R BS.1770 integrated loudness gating with inter-sample True-Peak ceiling before limiter</string>
+    <string name="meetune_lufs_target">Target loudness</string>
+    <string name="meetune_bs2b">BS2B headphone crossfeed</string>
+    <string name="meetune_bs2b_off">Off</string>
+    <string name="meetune_bs2b_off_summary">Unmodified stereo imaging</string>
+    <string name="meetune_bs2b_chumoy">Default (Chu Moy)</string>
+    <string name="meetune_bs2b_chumoy_summary">700 Hz / 4.5 dB Bauer stereophonic-to-binaural speaker feel</string>
+    <string name="meetune_bs2b_meier">Jan Meier</string>
+    <string name="meetune_bs2b_meier_summary">650 Hz / 9.5 dB relaxed extended crossfeed</string>
+    <string name="meetune_ir_convolver">Impulse response (.wav)</string>
+    <string name="meetune_ir_none">Tap to load a .wav room or cabinet impulse response</string>
+    <string name="meetune_ir_loaded">Loaded: %1$s</string>
+    <string name="meetune_ir_enabled">Enable IR convolver</string>
+    <string name="meetune_ir_enabled_summary">Partitioned overlap-save FFT convolution stage inside the 64-bit Rust audio bus</string>
+    <string name="meetune_ir_wet">Convolver dry/wet mix</string>
+    <string name="meetune_ir_clear">Remove IR</string>
+    <string name="meetune_ir_invalid">Unsupported or unreadable .wav impulse response</string>
+    <string name="meetune_device_profile">Per-device audio auto-profiles</string>
+    <string name="meetune_device_profile_summary">Automatically saves and switches EQ, AutoEq, BS2B, LUFS and IR per output device</string>
+    <string name="meetune_device_active">Active output device</string>
     <!-- Settings: Streaming quality and Downloads -->
     <string name="meetune_set_stream">Streaming quality</string>
     <string name="meetune_set_stream_wifi">Streaming quality on Wi-Fi</string>

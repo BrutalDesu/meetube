@@ -687,14 +687,28 @@ public final class RustAudioEngine {
         }
         pushProfile(h, false, userPeq);
 
-        // 3. Spatializer
+        // 3. BS2B Headphone Crossfeed
+        boolean bitPerfect = MeeTuneBitPerfect.isBitPerfectBypassActive();
+        MeetubeNative.nativeEngineSetBs2b(h, bitPerfect ? BS2B_OFF : MeeTune.bs2bMode(context));
+
+        // 4. Impulse Response Convolver (.wav)
+        if (!MeeTune.loadSavedIrIfAny(context, h)) {
+            MeetubeNative.nativeEngineSetIrParams(h, false, MeeTune.irWetMix(context));
+        } else {
+            MeetubeNative.nativeEngineSetIrParams(h, MeeTune.irEnabled(context) && !bitPerfect, MeeTune.irWetMix(context));
+        }
+
+        // 5. Spatializer
         float amt = MeeTuneSpatial.currentAmount(context);
         float bass = MeeTuneSpatial.currentBass(context);
         float wide = MeeTuneSpatial.isWideEnabled(context) ? 1.0f : 0.0f;
-        boolean spOn = (amt > 0f || wide > 0f) && !MeeTuneBitPerfect.isBitPerfectBypassActive();
+        boolean spOn = (amt > 0f || wide > 0f) && !bitPerfect;
         MeetubeNative.nativeEngineSetSpatial(h, amt, bass, wide, spOn);
 
-        // 4. Volume & Balance
+        // 6. True-Peak BS.1770 LUFS Normalizer
+        MeetubeNative.nativeEngineSetLufs(h, MeeTune.lufsEnabled(context) && !bitPerfect, MeeTune.lufsTarget(context));
+
+        // 7. Volume & Balance
         syncVolumeBalance(context);
     }
 

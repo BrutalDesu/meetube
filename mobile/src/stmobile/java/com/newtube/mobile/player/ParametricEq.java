@@ -527,7 +527,7 @@ public final class ParametricEq {
         return context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private static JSONObject toJson(Profile p) {
+    public static JSONObject toJson(Profile p) {
         JSONObject obj = new JSONObject();
         try {
             obj.put("preamp", p.preampDb);
@@ -549,7 +549,7 @@ public final class ParametricEq {
     }
 
     @Nullable
-    private static Profile fromJson(JSONObject obj) {
+    public static Profile fromJson(JSONObject obj) {
         JSONArray arr = obj.optJSONArray("bands");
         if (arr == null || arr.length() == 0) return null;
         List<Band> bands = new ArrayList<>(arr.length());

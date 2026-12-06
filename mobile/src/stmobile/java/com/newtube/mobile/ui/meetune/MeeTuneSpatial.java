@@ -63,17 +63,18 @@ public final class MeeTuneSpatial {
         return context.getApplicationContext().getSharedPreferences("meetune", Context.MODE_PRIVATE);
     }
 
-    static int level(Context context) {
+    public static int level(Context context) {
         int level = prefs(context).getInt("spatial", WIDE);
         return level >= OFF && level <= WIDE ? level : WIDE;
     }
 
-    static void setLevel(Context context, int level) {
+    public static void setLevel(Context context, int level) {
         prefs(context).edit().putInt("spatial", level).apply();
         sBass = BASS[level];
         sWide = level == WIDE;
         setAmount(AMOUNTS[level]);
         com.newtube.mobile.dsp.RustAudioEngine.get().syncDsp(context);
+        com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
     }
 
     public static float currentAmount(Context context) {

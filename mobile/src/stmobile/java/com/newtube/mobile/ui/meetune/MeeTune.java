@@ -1590,6 +1590,144 @@ public final class MeeTune {
         prefs(context).edit().putBoolean("rust_audio_engine", on).apply();
     }
 
+    public static int bs2bMode(Context context) {
+        int m = prefs(context).getInt("bs2b_mode", 0);
+        return Math.max(0, Math.min(2, m));
+    }
+
+    public static void setBs2bMode(Context context, int mode) {
+        int m = Math.max(0, Math.min(2, mode));
+        prefs(context).edit().putInt("bs2b_mode", m).apply();
+        com.newtube.mobile.dsp.RustAudioEngine.get().setBs2bMode(
+                MeeTuneBitPerfect.isBitPerfectBypassActive() ? 0 : m);
+        com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
+    }
+
+    public static boolean lufsEnabled(Context context) {
+        return prefs(context).getBoolean("lufs_norm_enabled", false);
+    }
+
+    public static void setLufsEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("lufs_norm_enabled", enabled).apply();
+        com.newtube.mobile.dsp.RustAudioEngine.get().setLufsConfig(
+                enabled && !MeeTuneBitPerfect.isBitPerfectBypassActive(), lufsTarget(context));
+        com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
+    }
+
+    public static float lufsTarget(Context context) {
+        float t = prefs(context).getFloat("lufs_norm_target", -16.0f);
+        return Math.max(-24.0f, Math.min(-8.0f, t));
+    }
+
+    public static void setLufsTarget(Context context, float targetDb) {
+        float clamped = Math.max(-24.0f, Math.min(-8.0f, targetDb));
+        prefs(context).edit().putFloat("lufs_norm_target", clamped).apply();
+        com.newtube.mobile.dsp.RustAudioEngine.get().setLufsConfig(
+                lufsEnabled(context) && !MeeTuneBitPerfect.isBitPerfectBypassActive(), clamped);
+        com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
+    }
+
+    public static boolean irEnabled(Context context) {
+        return prefs(context).getBoolean("ir_enabled", false);
+    }
+
+    public static void setIrEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("ir_enabled", enabled).apply();
+        com.newtube.mobile.dsp.RustAudioEngine.get().setIrParams(
+                enabled && !MeeTuneBitPerfect.isBitPerfectBypassActive(), irWetMix(context));
+        com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
+    }
+
+    public static float irWetMix(Context context) {
+        return Math.max(0.0f, Math.min(1.0f, prefs(context).getFloat("ir_wet_mix", 0.45f)));
+    }
+
+    public static void setIrWetMix(Context context, float wet) {
+        float clamped = Math.max(0.0f, Math.min(1.0f, wet));
+        prefs(context).edit().putFloat("ir_wet_mix", clamped).apply();
+        com.newtube.mobile.dsp.RustAudioEngine.get().setIrParams(
+                irEnabled(context) && !MeeTuneBitPerfect.isBitPerfectBypassActive(), clamped);
+        com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
+    }
+
+    public static String irFileName(Context context) {
+        return prefs(context).getString("ir_file_name", "");
+    }
+
+    private static volatile boolean sIrLoadedInEngine;
+
+    public static boolean loadSavedIrIfAny(Context context, long engineHandle) {
+        if (engineHandle == 0) return false;
+        java.io.File file = new java.io.File(context.getFilesDir(), "convolver/active_ir.wav");
+        if (!file.isFile() || file.length() <= 44 || file.length() > 16L * 1024L * 1024L) {
+            return false;
+        }
+        if (sIrLoadedInEngine) return true;
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
+            byte[] data = new byte[(int) file.length()];
+            int off = 0;
+            while (off < data.length) {
+                int r = fis.read(data, off, data.length - off);
+                if (r < 0) break;
+                off += r;
+            }
+            boolean ok = com.newtube.mobile.dsp.MeetubeNative.nativeEngineLoadIrWav(engineHandle, data);
+            sIrLoadedInEngine = ok;
+            return ok;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean importIrWavFromUri(Context context, android.net.Uri uri) {
+        if (uri == null) return false;
+        try (java.io.InputStream is = context.getContentResolver().openInputStream(uri)) {
+            if (is == null) return false;
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = is.read(buf)) >= 0) {
+                baos.write(buf, 0, n);
+                if (baos.size() > 16 * 1024 * 1024) return false;
+            }
+            byte[] wav = baos.toByteArray();
+            if (!com.newtube.mobile.dsp.RustAudioEngine.get().loadIrWav(wav)) {
+                return false;
+            }
+            java.io.File dir = new java.io.File(context.getFilesDir(), "convolver");
+            if (!dir.exists() && !dir.mkdirs()) return false;
+            java.io.File dst = new java.io.File(dir, "active_ir.wav");
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(dst)) {
+                fos.write(wav);
+            }
+            String display = uri.getLastPathSegment();
+            if (display != null && display.contains("/")) {
+                display = display.substring(display.lastIndexOf('/') + 1);
+            }
+            if (display == null || display.isEmpty()) display = "Impulse.wav";
+            sIrLoadedInEngine = true;
+            prefs(context).edit()
+                    .putString("ir_file_name", display)
+                    .putBoolean("ir_enabled", true)
+                    .apply();
+            com.newtube.mobile.dsp.RustAudioEngine.get().setIrParams(
+                    !MeeTuneBitPerfect.isBitPerfectBypassActive(), irWetMix(context));
+            com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static void clearIrWav(Context context) {
+        sIrLoadedInEngine = false;
+        prefs(context).edit().remove("ir_file_name").putBoolean("ir_enabled", false).apply();
+        java.io.File dst = new java.io.File(context.getFilesDir(), "convolver/active_ir.wav");
+        if (dst.exists()) dst.delete();
+        com.newtube.mobile.dsp.RustAudioEngine.get().clearIr();
+        com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
+    }
+
     /** Changing song by hand eases the old one out and the new one in (on by default). */
     public static boolean smoothSwitch(Context context) {
         return prefs(context).getBoolean("smooth_switch", true);
