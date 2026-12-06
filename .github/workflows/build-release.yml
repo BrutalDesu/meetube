@@ -1,4 +1,4 @@
-name: Build and Release MeeTube
+name: Build and Release TuneDAC
 
 on:
   push:
@@ -168,7 +168,7 @@ jobs:
       - name: Upload APK build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: meetube-apks-${{ steps.meta.outputs.version }}
+          name: tunedac-apks-${{ steps.meta.outputs.version }}
           path: dist/*.apk
           retention-days: 30
 
@@ -192,8 +192,8 @@ jobs:
           VERSION_IN_TAG="${TAG#v}"
 
           # Generate in-app updater manifest if tag matches CHANGELOG.md & build.gradle
-          if python3 tools/update_manifest.py --tag "$TAG" --dist dist --out dist/meetube.json 2>/dev/null; then
-            echo "Generated dist/meetube.json for $TAG"
+          if python3 tools/update_manifest.py --tag "$TAG" --dist dist --out dist/tunedac.json 2>/dev/null; then
+            echo "Generated dist/tunedac.json for $TAG"
           else
             echo "::notice::Skipping update_manifest.py (tag $TAG differs from CHANGELOG.md header $META_VER)"
           fi
@@ -219,7 +219,7 @@ jobs:
             gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" dist/* \
-              --title "MeeTube $META_NAME ($TAG)" \
+              --title "TuneDAC $META_NAME ($TAG)" \
               --notes-file notes.md \
               --target "$GITHUB_SHA"
           fi

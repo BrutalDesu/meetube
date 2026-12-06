@@ -48,7 +48,7 @@ abstract class CopyRenamedApks extends DefaultTask {
         builtArtifacts.elements.each { artifact ->
             def abi = artifact.filters.find { it.filterType.toString() == 'ABI' }?.identifier ?: 'universal'
             def version = (artifact.versionName ?: 'unknown').split(' ')[0] // without the code name
-            def outputFile = new File(outputDirectory, "MeeTube_${version}_${nameTag.get()}${abi}.apk")
+            def outputFile = new File(outputDirectory, "TuneDAC_${version}_${nameTag.get()}${abi}.apk")
             Files.copy(new File(artifact.outputFile).toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
@@ -220,22 +220,13 @@ android {
                 signingConfig signingConfigs.release
             }
         }
-        // Use same key for release and debug for testing
+        // Use same applicationId across debug and release ("io.brutal.tunedac") so TuneDAC always installs
+        // side-by-side next to upstream MeeTube; -PsideBySide adds ".debug" for local dual-install QA.
         debug {
             if (keystorePropertiesFile.exists()) {
                 signingConfig signingConfigs.release
-                // -PsideBySide: a debug build next to the daily app, not over it.
-                if (project.hasProperty('sideBySide')) {
-                    applicationIdSuffix ".debug"
-                }
-            } else {
-                // No keystore.properties on this machine, so debug falls back to the auto-generated
-                // debug key and can NOT replace an installed release build (INSTALL_FAILED_UPDATE_
-                // INCOMPATIBLE). Suffixing the applicationId lets the debug build sit side by side
-                // with the daily driver instead of forcing an uninstall that would wipe the signed-in
-                // OAuth state. All manifest authorities already interpolate ${applicationId}, so they
-                // follow the suffix automatically. When the release keystore IS present this branch
-                // is skipped and debug keeps replacing release in place, exactly as before.
+            }
+            if (project.hasProperty('sideBySide')) {
                 applicationIdSuffix ".debug"
             }
         }
@@ -318,7 +309,7 @@ android {
             // package name never has to change if the app is ever renamed — "arc" ties to the
             // arch-"n" launcher mark (Catalan for "arch"). This ID is permanent once released;
             // do not couple it to the marketing name. See docs/gtm + the legal-risk memo.
-            applicationId "io.yash.meetube"
+            applicationId "io.brutal.tunedac"
             minSdk = 24 // media3 1.10.x floor is 23; 24 = project-wide minimum
             targetSdk = project.ext.targetSdkVersion
             // NewTube versions independently of upstream SmartTube (defaultConfig carries the

@@ -16,7 +16,7 @@
     <string name="meetune_sleep_running">Sleep timer · %1$s</string>
     <string name="meetune_account">Account and settings</string>
     <string name="meetune_add_account">Add account</string>
-    <string name="meetune_to_meetube">Back to MeeTube</string>
+    <string name="meetune_to_meetube">Back to TuneDAC</string>
     <string name="meetune_show_all">Show all</string>
     <string name="meetune_more">More</string>
     <string name="meetune_play">Play</string>
@@ -33,7 +33,7 @@
     <string name="meetune_widget_pill">MeeTune pill</string>
     <string name="meetune_widget_pill_desc">A slim pill with the song and shuffle</string>
     <string name="meetune_set_widgets">Widgets</string>
-    <string name="meetune_widgets_note">Long-press your home screen, tap Widgets and pick MeeTube to add MeeTune cover or MeeTune pill. With nothing playing they show your last song, paused where you left it.</string>
+    <string name="meetune_widgets_note">Long-press your home screen, tap Widgets and pick TuneDAC to add MeeTune cover or MeeTune pill. With nothing playing they show your last song, paused where you left it.</string>
     <string name="meetune_mood">Find Your Mood</string>
     <string name="meetune_because_played">Because you played</string>
     <string name="meetune_error">Could not reach YouTube Music.</string>
@@ -55,10 +55,10 @@
     <string name="meetune_set_customize">Customization</string>
     <string name="meetune_set_brand_name">MeeTune name beside the logo</string>
     <string name="meetune_set_brand_name_summary">Off, Home\'s corner shows the heart alone</string>
-    <string name="meetune_link_meetube">MeeTube →</string>
+    <string name="meetune_link_meetube">TuneDAC →</string>
     <string name="meetune_link_meetune">MeeTune →</string>
     <string name="meetune_home_hint">Tap the icon to switch to MeeTune</string>
-    <string name="meetune_meetube_hint">Tap the icon to switch to MeeTube</string>
+    <string name="meetune_meetube_hint">Tap the icon to switch to TuneDAC</string>
     <string name="meetune_cached">Cached songs</string>
     <string name="meetune_cached_summary">Play with no network</string>
     <string name="meetune_local">Phone music</string>

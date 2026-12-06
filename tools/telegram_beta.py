@@ -62,13 +62,13 @@ def main():
         subprocess.run([gradlew, ":mobile:assembleStmobileRelease", f"-PbetaVersion={version}"],
                        check=True, shell=os.name == "nt")
 
-    apks = [f"{APK_DIR}/MeeTube_{version}_{abi}.apk" for abi in ABIS]
+    apks = [f"{APK_DIR}/TuneDAC_{version}_{abi}.apk" for abi in ABIS]
     missing = [a for a in apks if not os.path.exists(a)]
     if missing:
         sys.exit(f"Missing {missing}")
 
     notes = open(args.notes_file, encoding="utf-8").read().strip() if args.notes_file else ""
-    telegram(token, "sendMessage", {"chat_id": CHAT, "text": f"MeeTube {version} beta\n\n{notes}".strip()})
+    telegram(token, "sendMessage", {"chat_id": CHAT, "text": f"TuneDAC {version} beta\n\n{notes}".strip()})
     for apk in apks:
         telegram(token, "sendDocument", {"chat_id": CHAT, "caption": os.path.basename(apk)}, apk)
         print("posted", os.path.basename(apk))
