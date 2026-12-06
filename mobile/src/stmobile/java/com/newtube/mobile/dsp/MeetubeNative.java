@@ -2,6 +2,10 @@ package com.newtube.mobile.dsp;
 
 import androidx.annotation.Nullable;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 
 /**
@@ -18,9 +22,48 @@ public final class MeetubeNative {
             System.loadLibrary("meetube_dsp");
             sLoaded = true;
         } catch (UnsatisfiedLinkError e) {
-            System.err.println("MeetubeNative: failed to load meetube_dsp: " + e.getMessage());
-            sLoaded = false;
+            sLoaded = tryLoadSandboxCopy(e);
+            if (!sLoaded) {
+                System.err.println("MeetubeNative: failed to load meetube_dsp: " + e.getMessage());
+            }
         }
+    }
+
+    /**
+     * When host unit tests mix plain JUnit and isolated Robolectric SandboxClassLoaders in one JVM,
+     * HotSpot rejects loading the same library path across classloaders; load an isolated temp copy.
+     */
+    private static boolean tryLoadSandboxCopy(UnsatisfiedLinkError error) {
+        String msg = error.getMessage();
+        if (msg == null || !msg.contains("already loaded in another classloader")) {
+            return false;
+        }
+        String mapped = System.mapLibraryName("meetube_dsp");
+        String libPath = System.getProperty("java.library.path", "");
+        for (String dir : libPath.split(File.pathSeparator)) {
+            if (dir.isEmpty()) continue;
+            File candidate = new File(dir, mapped);
+            if (!candidate.isFile()) continue;
+            try {
+                int dot = mapped.lastIndexOf('.');
+                String suffix = dot >= 0 ? mapped.substring(dot) : ".so";
+                File tmp = File.createTempFile("meetube_dsp_sandbox_", suffix);
+                tmp.deleteOnExit();
+                try (FileInputStream in = new FileInputStream(candidate);
+                     FileOutputStream out = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) >= 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                System.load(tmp.getAbsolutePath());
+                return true;
+            } catch (IOException | UnsatisfiedLinkError ignored) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private MeetubeNative() {
@@ -101,4 +144,56 @@ public final class MeetubeNative {
     public static native String[] nativeAutoEqPackEntries(long handle);
 
     public static native int[] nativeAutoEqFilter(long handle, String queryLower);
+
+    // -------------------------------------------------------------------------
+    // 64-bit Studio Parametric EQ & EqualizerAPO Bridge
+    // -------------------------------------------------------------------------
+
+    public static native long nativeEqCreate(int sampleRate, int channels);
+
+    public static native void nativeEqDestroy(long handle);
+
+    public static native void nativeEqConfigure(long handle, int sampleRate, int channels);
+
+    public static native void nativeEqReset(long handle);
+
+    public static native void nativeEqUpdate(
+            long handle,
+            double preampDb, boolean autoPreamp, boolean bypassed,
+            boolean[] enabled, int[] types, double[] freqsHz, double[] gainsDb, double[] qs);
+
+    public static native int nativeEqProcessDirect(
+            long handle,
+            ByteBuffer input, int inPos, int inLenBytes,
+            ByteBuffer output, int outPos, int outCapBytes,
+            boolean isFloat);
+
+    public static native int nativeEqProcessBytes(
+            long handle,
+            byte[] input, int inLenBytes,
+            byte[] output,
+            boolean isFloat);
+
+    public static native double nativeEqEvaluateAutoPreampDb(
+            int sampleRate,
+            double preampDb, boolean autoPreamp, boolean bypassed,
+            boolean[] enabled, int[] types, double[] freqsHz, double[] gainsDb, double[] qs);
+
+    public static native float[] nativeEqEvaluateResponse(
+            int sampleRate,
+            double preampDb, boolean autoPreamp, boolean bypassed,
+            boolean[] enabled, int[] types, double[] freqsHz, double[] gainsDb, double[] qs,
+            double[] evalFreqsHz);
+
+    public static native float[] nativeEqEvaluateBandResponse(
+            int sampleRate,
+            boolean enabled, int type, double freqHz, double gainDb, double q,
+            double[] evalFreqsHz);
+
+    @Nullable
+    public static native String nativeEqParseApo(String apoText);
+
+    public static native String nativeEqExportApo(
+            double preampDb,
+            boolean[] enabled, int[] types, double[] freqsHz, double[] gainsDb, double[] qs);
 }

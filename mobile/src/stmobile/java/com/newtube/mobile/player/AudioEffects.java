@@ -2,9 +2,7 @@ package com.newtube.mobile.player;
 
 import android.content.Context;
 import android.content.Intent;
-import android.media.AudioManager;
 import android.media.audiofx.AudioEffect;
-import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
 
 import androidx.annotation.Nullable;
@@ -13,14 +11,17 @@ import com.liskovsoft.sharedutils.mylogger.Log;
 
 import java.util.function.Consumer;
 
-/** MEETUBE(issue #177): optional effects on the main player's session; failures never stop audio. */
+/**
+ * Optional volume boost ({@link LoudnessEnhancer}) and Dolby/system effect session broadcast for
+ * the player's audio session. Hardware-independent Parametric EQ runs natively in the audio sink via
+ * {@link ParametricEq}.
+ */
 public final class AudioEffects {
     private static final String TAG = AudioEffects.class.getSimpleName();
     @Nullable private static AudioEffects sCurrent;
 
     private final Context mContext;
     private final Consumer<Float> mSetPlayerVolume;
-    @Nullable private Equalizer mEqualizer;
     @Nullable private LoudnessEnhancer mEnhancer;
     private int mSessionId;
     private float mVolume = 1f;
@@ -43,16 +44,10 @@ public final class AudioEffects {
         }
         announce(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION, sessionId);
         try {
-            mEqualizer = new Equalizer(0, sessionId);
-        } catch (RuntimeException e) {
-            Log.w(TAG, "Equalizer unavailable: " + e);
-        }
-        try {
             mEnhancer = new LoudnessEnhancer(sessionId);
         } catch (RuntimeException e) {
             Log.w(TAG, "Volume boost unavailable: " + e);
         }
-        applyEqualizer(mContext, mEqualizer, AudioPreferences.isEqualizerEnabled(mContext));
         setVolume(mVolume);
     }
 
@@ -60,8 +55,7 @@ public final class AudioEffects {
         mVolume = volume;
         if (mEnhancer != null) {
             try {
-                // MEETUBE(issue #272): +10 dB per doubling (200% = +10 dB), what the ear hears as twice as loud;
-                // the amplitude's +6 dB was hardly heard once the effect's limiter met loud music.
+                // MEETUBE(issue #272): +10 dB per doubling (200% = +10 dB).
                 mEnhancer.setTargetGain(boostMb(volume));
                 mEnhancer.setEnabled(volume > 1f);
             } catch (RuntimeException e) {
@@ -74,48 +68,30 @@ public final class AudioEffects {
         return volume > 1f ? (int) Math.round(1000 * Math.log(volume) / Math.log(2)) : 0;
     }
 
-    /**
-     * MEETUNE(crossfade): the main player's equalizer and volume boost on the crossfade tail's own
-     * session (see {@link #tailSessionId}), released with it. Without them the outgoing song lost
-     * the curve at the handoff, a jump in loudness and tone right where the blend starts.
-     */
+    /** Volume boost on the crossfade tail's own session (Parametric EQ already runs in the sink). */
     static void attachTail(Context context, androidx.media3.exoplayer.ExoPlayer tail) {
         AudioEffects current = sCurrent;
         int sessionId = tail.getAudioSessionId();
-        if (current == null || sessionId <= 0) {
+        if (current == null || sessionId <= 0 || current.mVolume <= 1f) {
             return;
         }
-        Equalizer equalizer = null;
         LoudnessEnhancer enhancer = null;
-        if (AudioPreferences.isEqualizerEnabled(context)) {
-            try {
-                equalizer = new Equalizer(0, sessionId);
-                applyEqualizer(context, equalizer, true);
-            } catch (RuntimeException e) {
-                Log.w(TAG, "Tail equalizer unavailable: " + e);
-            }
+        try {
+            enhancer = new LoudnessEnhancer(sessionId);
+            enhancer.setTargetGain(boostMb(current.mVolume));
+            enhancer.setEnabled(true);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Tail volume boost unavailable: " + e);
         }
-        if (current.mVolume > 1f) {
-            try {
-                enhancer = new LoudnessEnhancer(sessionId);
-                enhancer.setTargetGain(boostMb(current.mVolume));
-                enhancer.setEnabled(true);
-            } catch (RuntimeException e) {
-                Log.w(TAG, "Tail volume boost unavailable: " + e);
-            }
-        }
-        Equalizer eq = equalizer;
         LoudnessEnhancer boost = enhancer;
+        if (boost == null) return;
         tail.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
             @Override
             public void onPlayerReleased(@androidx.annotation.NonNull EventTime eventTime) {
-                releaseEqualizer(eq);
-                if (boost != null) {
-                    try {
-                        boost.release();
-                    } catch (RuntimeException e) {
-                        Log.w(TAG, "Can't release tail volume boost: " + e);
-                    }
+                try {
+                    boost.release();
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "Can't release tail volume boost: " + e);
                 }
             }
         });
@@ -130,127 +106,7 @@ public final class AudioEffects {
     }
 
     public static void reapplyEqualizer() {
-        AudioEffects current = sCurrent;
-        if (current != null) {
-            applyEqualizer(current.mContext, current.mEqualizer,
-                    AudioPreferences.isEqualizerEnabled(current.mContext));
-        }
-    }
-
-    private static void applyEqualizer(Context context, @Nullable Equalizer equalizer, boolean enabled) {
-        if (equalizer == null) {
-            return;
-        }
-        try {
-            // MEETUBE(eq switch): the effect stays on and Off is a flat curve. setEnabled() rebuilds
-            // the phone's effect chain, which dropped the sound for about a second on every switch.
-            int preset = AudioPreferences.getPreset(context);
-            if (!enabled) {
-                for (short band = 0; band < equalizer.getNumberOfBands(); band++) {
-                    equalizer.setBandLevel(band, (short) 0);
-                }
-            } else if (preset >= 0 && preset < equalizer.getNumberOfPresets()) {
-                equalizer.usePreset((short) preset);
-            } else if (preset == AudioPreferences.BASS_BOOST) {
-                short[] range = equalizer.getBandLevelRange();
-                for (short band = 0; band < equalizer.getNumberOfBands(); band++) {
-                    int level = bassBoost(equalizer.getCenterFreq(band) / 1000f);
-                    equalizer.setBandLevel(band, (short) Math.max(range[0], Math.min(range[1], level)));
-                }
-            } else {
-                short[] range = equalizer.getBandLevelRange();
-                short[] levels = AudioPreferences.getCustomLevels(context, equalizer.getNumberOfBands());
-                for (short band = 0; band < levels.length; band++) {
-                    equalizer.setBandLevel(band, (short) Math.max(range[0], Math.min(range[1], levels[band])));
-                }
-            }
-            if (!equalizer.getEnabled()) {
-                equalizer.setEnabled(true); // once, at attach, before the sound starts
-            }
-        } catch (RuntimeException e) {
-            Log.w(TAG, "Can't apply equalizer: " + e);
-        }
-    }
-
-    /** MeeTune's Bass boost curve (+6 dB at 60 Hz, +4 at 150, +1 at 400, flat from 1 kHz), in millibels at {@code hz}. */
-    static int bassBoost(float hz) {
-        float[] at = {60, 150, 400, 1000};
-        int[] mb = {600, 400, 100, 0};
-        if (hz <= at[0]) return mb[0];
-        for (int i = 1; i < at.length; i++) {
-            if (hz <= at[i]) { // straight between the points on a log scale, as an ear hears it
-                double t = Math.log(hz / at[i - 1]) / Math.log(at[i] / at[i - 1]);
-                return (int) Math.round(mb[i - 1] + t * (mb[i] - mb[i - 1]));
-            }
-        }
-        return 0;
-    }
-
-    /** Device bands/presets and the configured curve, even when the equalizer is switched off. */
-    public static final class Bands {
-        public final int minLevel;
-        public final int maxLevel;
-        public final int[] frequencies;
-        public final short[] levels;
-        public final String[] presets;
-
-        private Bands(short[] range, int[] frequencies, short[] levels, String[] presets) {
-            minLevel = range[0];
-            maxLevel = range[1];
-            this.frequencies = frequencies;
-            this.levels = levels;
-            this.presets = presets;
-        }
-    }
-
-    @Nullable
-    public static Bands bands(Context context) {
-        AudioEffects current = sCurrent;
-        // Switched off, the live equalizer is flat: the configured curve comes from the probe below.
-        if (current != null && current.mEqualizer != null && AudioPreferences.isEqualizerEnabled(context)) {
-            return readBands(current.mEqualizer);
-        }
-        // Settings can be opened before a video: query a private, silent session and release it.
-        Equalizer probe = null;
-        try {
-            AudioManager manager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-            int sessionId = manager != null ? manager.generateAudioSessionId() : 0;
-            if (sessionId <= 0) {
-                return null;
-            }
-            probe = new Equalizer(0, sessionId);
-            applyEqualizer(context, probe, true); // a private silent session: the curve, never heard
-            return readBands(probe);
-        } catch (RuntimeException e) {
-            Log.w(TAG, "Can't query equalizer: " + e);
-            return null;
-        } finally {
-            releaseEqualizer(probe);
-        }
-    }
-
-    @Nullable
-    private static Bands readBands(Equalizer equalizer) {
-        try {
-            short[] range = equalizer.getBandLevelRange();
-            int[] frequencies = new int[equalizer.getNumberOfBands()];
-            if (frequencies.length == 0 || range.length < 2 || range[0] >= range[1]) {
-                return null;
-            }
-            short[] levels = new short[frequencies.length];
-            for (short band = 0; band < frequencies.length; band++) {
-                frequencies[band] = equalizer.getCenterFreq(band);
-                levels[band] = equalizer.getBandLevel(band);
-            }
-            String[] presets = new String[equalizer.getNumberOfPresets()];
-            for (short preset = 0; preset < presets.length; preset++) {
-                presets[preset] = equalizer.getPresetName(preset);
-            }
-            return new Bands(range, frequencies, levels, presets);
-        } catch (RuntimeException e) {
-            Log.w(TAG, "Can't read equalizer bands: " + e);
-            return null;
-        }
+        ParametricEq.notifyChanged();
     }
 
     void release() {
@@ -263,9 +119,8 @@ public final class AudioEffects {
     }
 
     /**
-     * MEETUBE(dolby-session): tells the phone's own effect engines (Dolby Atmos / Dolby Audio on the
-     * phones that ship it, Wavelet, OEM sound modes) about the main player's session, so the system's
-     * Dolby switch shapes MeeTube too, like it does Spotify and YT Music. Without it they never attach.
+     * MEETUBE(dolby-session): tells the phone's own effect engines (Dolby Atmos / Dolby Audio, Wavelet,
+     * OEM sound modes) about the main player's session.
      */
     private void announce(String action, int sessionId) {
         if (sessionId <= 0) {
@@ -281,23 +136,15 @@ public final class AudioEffects {
         }
     }
 
-    /**
-     * The session the crossfade's tail (the outgoing song's ending) plays on: the main one, so the
-     * phone's Dolby keeps shaping it through the blend; 0 (its own) while the equalizer or the volume
-     * boost is working, as two players on one session make the platform rebuild that chain as the
-     * tail comes and goes (Prism measured it with its equalizer).
-     */
     static int tailSessionId(Context context) {
         AudioEffects current = sCurrent;
-        if (current == null || AudioPreferences.isEqualizerEnabled(context) || current.mVolume > 1f) {
+        if (current == null || current.mVolume > 1f) {
             return 0;
         }
         return current.mSessionId;
     }
 
     private void releaseEffects() {
-        releaseEqualizer(mEqualizer);
-        mEqualizer = null;
         if (mEnhancer != null) {
             try {
                 mEnhancer.release();
@@ -305,16 +152,6 @@ public final class AudioEffects {
                 Log.w(TAG, "Can't release volume boost: " + e);
             }
             mEnhancer = null;
-        }
-    }
-
-    private static void releaseEqualizer(@Nullable Equalizer equalizer) {
-        if (equalizer != null) {
-            try {
-                equalizer.release();
-            } catch (RuntimeException e) {
-                Log.w(TAG, "Can't release equalizer: " + e);
-            }
         }
     }
 }

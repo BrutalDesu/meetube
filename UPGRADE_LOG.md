@@ -80,4 +80,29 @@ Fork (`origin`): `https://github.com/BrutalDesu/meetube.git`
 
 ## 5. Full Parametric EQ Engine (Rust + UI)
 
-_Pending implementation..._
+### Rust 64-Bit DSP Core ([`eq.rs`](rust/meetube_dsp/src/eq.rs))
+- **Dynamic Bands & Filters**: Default 10 ISO bands (`31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz`), dynamically add/remove up to 32 bands with individual per-band bypass.
+- **RBJ Audio EQ Cookbook Biquads (`f64`)**: `Peaking` (Bell), `LowShelf`, `HighShelf`, `LowPass`, `HighPass`, and `Notch` implemented in Transposed Direct Form II with full 64-bit internal state and coefficients across `20–20,000 Hz`, `-15..+15 dB` gain, and `0.1..18.0` Q-factor.
+- **Click-Free Parameter & Bypass Smoothing**: 10 ms time-constant parameter trajectory interpolation (`cur_log_freq`, `cur_gain_db`, `cur_q`, per-band wet, preamp linear gain, and global bypass wet/dry crossfade) evaluated every 16-sample sub-block so RBJ poles stay strictly inside the unit circle with zero zipper noise, clicks, or pops during live dragging.
+- **Sample-Rate Agnostic & Defensive**: Supports arbitrary sample rates (44.1 kHz, 48 kHz, 96 kHz+) with Nyquist safety guards, NaN/Inf input scrubbing, subnormal flushing (`|z| < 1e-24 -> 0.0`), and unstable state reset recovery.
+- **Headroom & Output Protection**:
+  - Master Preamp (`-24.0 dB` to `+12.0 dB`) + **Auto-Preamp** toggle sampling peak composite positive boost across 128 log-spaced frequency points (`20 Hz–20 kHz`) to automatically attenuate headroom before filtering.
+  - C1-continuous output soft-clipping limiter (`0.90 + 0.10 * tanh(10 * over)`) transparent below `0.90` and strictly bounded in `[-1.0, 1.0]` even under stacked `+15 dB` boosts.
+- **EqualizerAPO `.txt` Engine**: Zero-regex Rust parser (`parse_apo_txt` / `nativeEqParseApo`) supporting `Preamp:`, `ON|OFF`, `PK/PEQ`, `LS/LSC`, `HS/HSC`, `LP/LPQ`, `HP/HPQ`, `NO/NOTCH` (with optional `Gain` on LP/HP/Notch), comments, malformed lines, plus canonical `export_apo_txt`.
+
+### Pipeline & Studio UI Unification
+- Replaced Android's device-dependent 5-band `android.media.audiofx.Equalizer` (`AudioEffects`) and 7-band fixed Java `MeeTuneEq` filters with unified Rust `ParametricEq.processor(Context)` and Rust-backed `HeadphoneEq.processor(Context)` inside `Media3PlayerInitializer.PrerollRenderersFactory.buildAudioSink()` (covering main playback and crossfade tail).
+- Retained `LoudnessEnhancer` (>100% volume boost), Dolby Audio effect session broadcasts (`AudioEffects`), `MeeTuneEq` 10-band spectrum analyzer (`MeeTunePulse` glow), and Stereo Balance.
+- Built custom [`ParametricEqGraphView`](mobile/src/stmobile/java/com/newtube/mobile/ui/settings/ParametricEqGraphView.java) (`20 Hz–20 kHz` log grid, real-time composite curve + active band contribution shading + Auto-Preamp hairline + draggable multi-band nodes + double-tap reset) and shared [`ParametricEqPanel`](mobile/src/stmobile/java/com/newtube/mobile/ui/settings/ParametricEqPanel.java) used in both [`EqualizerSheet`](mobile/src/stmobile/java/com/newtube/mobile/ui/settings/EqualizerSheet.java) and [`MeeTuneSettings`](mobile/src/stmobile/java/com/newtube/mobile/ui/meetune/MeeTuneSettings.java).
+- Presets: Built-in (`Flat`, `Bass Boost`, `Vocal Clarity`, `Studio Monitor`, `V-Shape`), persistent custom preset Save/Rename/Delete CRUD, and EqualizerAPO `.txt` import (clipboard/editor) & export (copy, Downloads `.txt`, share sheet).
+- Fixed Windows release build compatibility in [`mobile/build.gradle`](mobile/build.gradle) (`profgen.bat` selection on Windows).
+
+### Step 4 Verification Results
+- `cargo test`: **10/10 passed** (including RBJ center/shelf accuracy across 44.1/48/96 kHz, extreme sweep zero-NaN/Inf, stacked `+15 dB` soft-limiter bounds, click-free global bypass transition, Notch attenuation, and APO parser edge cases).
+- `:mobile:testStmobileDebugUnitTest` (`ParametricEqTest`, `HeadphoneEqTest`, `MeeTuneSpatialTest`, `KaraokeEngineTest`, `MeeTuneKaraokeTest`, `MeeTuneBeatsTest`, `AutoEqNativeTest`, `ChannelAvatarsTest`, `MobileSearchSubmitTest`): **47/47 passed** with `MeetubeNative` loaded in both plain JUnit and isolated Robolectric sandboxes.
+- `:mobile:lintStmobileDebug -PtranslationLint`: passed.
+- `:mobile:assembleStmobileRelease` (including `lintVitalStmobileRelease`): passed across all split ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `universal`).
+
+## 6. Automated GitHub Actions CI & Release Workflow
+
+_Pending configuration..._

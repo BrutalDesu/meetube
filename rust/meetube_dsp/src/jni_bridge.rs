@@ -1,9 +1,13 @@
-use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JObjectArray, JString};
-use jni::sys::{jboolean, jdoubleArray, jint, jlong, JNI_TRUE};
+use jni::objects::{
+    JBooleanArray, JByteArray, JByteBuffer, JClass, JDoubleArray, JFloatArray, JIntArray,
+    JObjectArray, JString,
+};
+use jni::sys::{jboolean, jdouble, jdoubleArray, jint, jlong, jstring, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::autoeq::{filter_indices, parse_index_markdown, AutoEqEntry};
 use crate::beats::OnsetsTracker;
+use crate::eq::{BandSpec, FilterType, ParametricEqProcessor, ParametricEqProfile};
 use crate::spatial::SpatialProcessor;
 use crate::stft::FftWorkspace;
 
@@ -493,4 +497,394 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeAutoEqFil
     };
     let _ = env.set_int_array_region(&arr, 0, &indices);
     arr
+}
+
+// =========================================================================
+// 64-bit Studio Parametric EQ Engine & EqualizerAPO Bridge JNI
+// =========================================================================
+
+fn read_profile_from_jni(
+    env: &JNIEnv,
+    preamp_db: jdouble,
+    auto_preamp: jboolean,
+    bypassed: jboolean,
+    enabled: &JBooleanArray,
+    types: &JIntArray,
+    freqs_hz: &JDoubleArray,
+    gains_db: &JDoubleArray,
+    qs: &JDoubleArray,
+) -> ParametricEqProfile {
+    let n = env
+        .get_array_length(freqs_hz)
+        .unwrap_or(0)
+        .min(env.get_array_length(gains_db).unwrap_or(0))
+        .min(env.get_array_length(qs).unwrap_or(0))
+        .min(env.get_array_length(types).unwrap_or(0))
+        .min(env.get_array_length(enabled).unwrap_or(0))
+        .clamp(0, crate::eq::MAX_BANDS as jint) as usize;
+    let mut en_buf = vec![0u8; n];
+    let mut ty_buf = vec![0i32; n];
+    let mut f_buf = vec![0.0f64; n];
+    let mut g_buf = vec![0.0f64; n];
+    let mut q_buf = vec![0.0f64; n];
+    if n > 0 {
+        let _ = env.get_boolean_array_region(enabled, 0, &mut en_buf);
+        let _ = env.get_int_array_region(types, 0, &mut ty_buf);
+        let _ = env.get_double_array_region(freqs_hz, 0, &mut f_buf);
+        let _ = env.get_double_array_region(gains_db, 0, &mut g_buf);
+        let _ = env.get_double_array_region(qs, 0, &mut q_buf);
+    }
+    let mut bands = Vec::with_capacity(n);
+    for i in 0..n {
+        bands.push(BandSpec::new(
+            en_buf[i] != 0,
+            FilterType::from_i32(ty_buf[i]),
+            f_buf[i],
+            g_buf[i],
+            q_buf[i],
+        ));
+    }
+    ParametricEqProfile {
+        preamp_db,
+        auto_preamp: auto_preamp == JNI_TRUE,
+        bypassed: bypassed == JNI_TRUE,
+        bands,
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqCreate(
+    _env: JNIEnv,
+    _class: JClass,
+    sample_rate: jint,
+    channels: jint,
+) -> jlong {
+    Box::into_raw(Box::new(ParametricEqProcessor::new(sample_rate, channels))) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqDestroy(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        unsafe {
+            drop(Box::from_raw(handle as *mut ParametricEqProcessor));
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqConfigure(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    sample_rate: jint,
+    channels: jint,
+) {
+    if handle == 0 {
+        return;
+    }
+    let proc = unsafe { &mut *(handle as *mut ParametricEqProcessor) };
+    proc.configure(sample_rate, channels);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqReset(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle == 0 {
+        return;
+    }
+    let proc = unsafe { &mut *(handle as *mut ParametricEqProcessor) };
+    proc.reset_states();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqUpdate(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    preamp_db: jdouble,
+    auto_preamp: jboolean,
+    bypassed: jboolean,
+    enabled: JBooleanArray,
+    types: JIntArray,
+    freqs_hz: JDoubleArray,
+    gains_db: JDoubleArray,
+    qs: JDoubleArray,
+) {
+    if handle == 0 {
+        return;
+    }
+    let profile = read_profile_from_jni(
+        &env,
+        preamp_db,
+        auto_preamp,
+        bypassed,
+        &enabled,
+        &types,
+        &freqs_hz,
+        &gains_db,
+        &qs,
+    );
+    let proc = unsafe { &mut *(handle as *mut ParametricEqProcessor) };
+    proc.apply_profile(&profile);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqProcessDirect(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    input: JByteBuffer,
+    in_pos: jint,
+    in_len: jint,
+    output: JByteBuffer,
+    out_pos: jint,
+    out_cap: jint,
+    is_float: jboolean,
+) -> jint {
+    if handle == 0 || in_pos < 0 || in_len <= 0 || out_pos < 0 || out_cap < in_len {
+        return 0;
+    }
+    let Ok(in_ptr) = env.get_direct_buffer_address(&input) else {
+        return -1;
+    };
+    let Ok(in_total) = env.get_direct_buffer_capacity(&input) else {
+        return -1;
+    };
+    let Ok(out_ptr) = env.get_direct_buffer_address(&output) else {
+        return -1;
+    };
+    let Ok(out_total) = env.get_direct_buffer_capacity(&output) else {
+        return -1;
+    };
+    let in_start = in_pos as usize;
+    let in_len_u = in_len as usize;
+    let out_start = out_pos as usize;
+    let out_cap_u = out_cap as usize;
+    if in_start.saturating_add(in_len_u) > in_total || out_start.saturating_add(out_cap_u) > out_total
+    {
+        return -1;
+    }
+    let in_slice = unsafe { std::slice::from_raw_parts(in_ptr.add(in_start), in_len_u) };
+    let out_slice = unsafe { std::slice::from_raw_parts_mut(out_ptr.add(out_start), out_cap_u) };
+    let proc = unsafe { &mut *(handle as *mut ParametricEqProcessor) };
+    let written = if is_float == JNI_TRUE {
+        proc.process_f32_bytes(in_slice, out_slice)
+    } else {
+        proc.process_i16_bytes(in_slice, out_slice)
+    };
+    written as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqProcessBytes(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    input: JByteArray,
+    in_len: jint,
+    output: JByteArray,
+    is_float: jboolean,
+) -> jint {
+    if handle == 0 || in_len <= 0 {
+        return 0;
+    }
+    let in_len_u = in_len as usize;
+    let Ok(in_vec) = env.convert_byte_array(&input) else {
+        return 0;
+    };
+    if in_vec.len() < in_len_u {
+        return 0;
+    }
+    let Ok(out_len) = env.get_array_length(&output) else {
+        return 0;
+    };
+    if (out_len as usize) < in_len_u {
+        return 0;
+    }
+    let mut out_vec = vec![0u8; in_len_u];
+    let proc = unsafe { &mut *(handle as *mut ParametricEqProcessor) };
+    let written = if is_float == JNI_TRUE {
+        proc.process_f32_bytes(&in_vec[..in_len_u], &mut out_vec)
+    } else {
+        proc.process_i16_bytes(&in_vec[..in_len_u], &mut out_vec)
+    };
+    if written > 0 {
+        let signed: &[i8] =
+            unsafe { std::slice::from_raw_parts(out_vec.as_ptr() as *const i8, written) };
+        let _ = env.set_byte_array_region(&output, 0, signed);
+    }
+    written as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqEvaluateAutoPreampDb(
+    env: JNIEnv,
+    _class: JClass,
+    sample_rate: jint,
+    preamp_db: jdouble,
+    auto_preamp: jboolean,
+    bypassed: jboolean,
+    enabled: JBooleanArray,
+    types: JIntArray,
+    freqs_hz: JDoubleArray,
+    gains_db: JDoubleArray,
+    qs: JDoubleArray,
+) -> jdouble {
+    let profile = read_profile_from_jni(
+        &env,
+        preamp_db,
+        auto_preamp,
+        bypassed,
+        &enabled,
+        &types,
+        &freqs_hz,
+        &gains_db,
+        &qs,
+    );
+    profile.effective_preamp_db(sample_rate.max(8000) as f64)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqEvaluateResponse<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    sample_rate: jint,
+    preamp_db: jdouble,
+    auto_preamp: jboolean,
+    bypassed: jboolean,
+    enabled: JBooleanArray<'local>,
+    types: JIntArray<'local>,
+    freqs_hz: JDoubleArray<'local>,
+    gains_db: JDoubleArray<'local>,
+    qs: JDoubleArray<'local>,
+    eval_freqs_hz: JDoubleArray<'local>,
+) -> JFloatArray<'local> {
+    let profile = read_profile_from_jni(
+        &env,
+        preamp_db,
+        auto_preamp,
+        bypassed,
+        &enabled,
+        &types,
+        &freqs_hz,
+        &gains_db,
+        &qs,
+    );
+    let n = env.get_array_length(&eval_freqs_hz).unwrap_or(0).max(0) as usize;
+    let mut eval_freqs = vec![0.0f64; n];
+    if n > 0 {
+        let _ = env.get_double_array_region(&eval_freqs_hz, 0, &mut eval_freqs);
+    }
+    let db = profile.evaluate_response_db(sample_rate.max(8000) as f64, &eval_freqs);
+    let db_f32: Vec<f32> = db.into_iter().map(|v| v as f32).collect();
+    let arr = env
+        .new_float_array(db_f32.len() as jint)
+        .expect("alloc float array");
+    let _ = env.set_float_array_region(&arr, 0, &db_f32);
+    arr
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqEvaluateBandResponse<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    sample_rate: jint,
+    enabled: jboolean,
+    filter_type: jint,
+    freq_hz: jdouble,
+    gain_db: jdouble,
+    q: jdouble,
+    eval_freqs_hz: JDoubleArray<'local>,
+) -> JFloatArray<'local> {
+    let band = BandSpec::new(
+        enabled == JNI_TRUE,
+        FilterType::from_i32(filter_type),
+        freq_hz,
+        gain_db,
+        q,
+    );
+    let n = env.get_array_length(&eval_freqs_hz).unwrap_or(0).max(0) as usize;
+    let mut eval_freqs = vec![0.0f64; n];
+    if n > 0 {
+        let _ = env.get_double_array_region(&eval_freqs_hz, 0, &mut eval_freqs);
+    }
+    let db = ParametricEqProfile::evaluate_band_db(&band, sample_rate.max(8000) as f64, &eval_freqs);
+    let db_f32: Vec<f32> = db.into_iter().map(|v| v as f32).collect();
+    let arr = env
+        .new_float_array(db_f32.len() as jint)
+        .expect("alloc float array");
+    let _ = env.set_float_array_region(&arr, 0, &db_f32);
+    arr
+}
+
+/// Parses EqualizerAPO `.txt` text and returns packed tab-separated format:
+/// line 0: preampDb
+/// line 1..k: enabled(1|0)\ttypeOrdinal\tfreqHz\tgainDb\tq
+/// Returns null when invalid/empty.
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqParseApo(
+    mut env: JNIEnv,
+    _class: JClass,
+    apo_text: JString,
+) -> jstring {
+    let Ok(s) = env.get_string(&apo_text) else {
+        return std::ptr::null_mut();
+    };
+    let Some(profile) = ParametricEqProfile::parse_apo_txt(s.to_str().unwrap_or("")) else {
+        return std::ptr::null_mut();
+    };
+    let mut packed = format!("{:.4}", profile.preamp_db);
+    for b in &profile.bands {
+        packed.push('\n');
+        packed.push_str(&format!(
+            "{}\t{}\t{:.4}\t{:.4}\t{:.4}",
+            if b.enabled { 1 } else { 0 },
+            b.filter_type as i32,
+            b.freq_hz,
+            b.gain_db,
+            b.q
+        ));
+    }
+    match env.new_string(&packed) {
+        Ok(js) => js.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqExportApo(
+    env: JNIEnv,
+    _class: JClass,
+    preamp_db: jdouble,
+    enabled: JBooleanArray,
+    types: JIntArray,
+    freqs_hz: JDoubleArray,
+    gains_db: JDoubleArray,
+    qs: JDoubleArray,
+) -> jstring {
+    let profile = read_profile_from_jni(
+        &env,
+        preamp_db,
+        0,
+        0,
+        &enabled,
+        &types,
+        &freqs_hz,
+        &gains_db,
+        &qs,
+    );
+    let out = profile.export_apo_txt();
+    match env.new_string(&out) {
+        Ok(js) => js.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
 }

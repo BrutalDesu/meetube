@@ -113,12 +113,11 @@ public final class AudioPreferences {
     }
 
     public static boolean isEqualizerEnabled(Context context) {
-        return prefs(context).getBoolean("equalizer_enabled", false);
+        return !ParametricEq.isBypassed(context);
     }
 
     public static void setEqualizerEnabled(Context context, boolean enabled) {
-        prefs(context).edit().putBoolean("equalizer_enabled", enabled).apply();
-        AudioEffects.reapplyEqualizer();
+        ParametricEq.setBypassed(context, !enabled);
     }
 
     public static int getPreset(Context context) {
