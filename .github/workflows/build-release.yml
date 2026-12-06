@@ -1,0 +1,207 @@
+name: Build and Release MeeTube
+
+on:
+  push:
+    branches:
+      - main
+      - feat/**
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish release APKs to GitHub Releases"
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: "Tag name when publishing via workflow_dispatch (defaults to v<version>-<shortsha>)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  NDK_VERSION: "28.0.13004108"
+  COMPILE_SDK: "37"
+  BUILD_TOOLS: "36.0.0"
+
+jobs:
+  build:
+    name: Build, Test & Package (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up JDK 21 & Gradle cache
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: "gradle"
+
+      - name: Set up Android SDK, NDK & profgen
+        uses: android-actions/setup-android@v3
+
+      - name: Install required Android SDK platforms and NDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          yes | "$SDKMANAGER" \
+            "ndk;${NDK_VERSION}" \
+            "platforms;android-${COMPILE_SDK}" \
+            "build-tools;${BUILD_TOOLS}" \
+            "cmdline-tools;latest" > /dev/null
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Set up Rust toolchain & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: >
+            aarch64-linux-android,
+            armv7-linux-androideabi,
+            i686-linux-android,
+            x86_64-linux-android
+
+      - name: Cache Rust DSP workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/meetube_dsp
+          shared-key: android-dsp
+          cache-on-failure: true
+
+      - name: Run Rust unit tests
+        run: cargo test --locked --manifest-path rust/meetube_dsp/Cargo.toml
+
+      - name: Configure release keystore (if secrets configured)
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            {
+              echo "storeFile=$RUNNER_TEMP/release.jks"
+              echo "storePassword=$KEY_STORE_PASSWORD"
+              echo "keyAlias=$ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > keystore.properties
+            echo "SIGNED_RELEASE=true" >> "$GITHUB_ENV"
+          else
+            echo "::notice::SIGNING_KEY secret not set; building unsigned release APKs and signed debug APKs."
+            echo "SIGNED_RELEASE=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Compile native Rust Android DSP libraries
+        run: ./gradlew :mobile:buildRustDspAndroid --no-daemon
+
+      - name: Run Android linter
+        run: ./gradlew :mobile:lintStmobileDebug -PtranslationLint --no-daemon
+
+      - name: Run unit test suites (Rust-backed DSP, EQ, Common, WebSession)
+        run: |
+          ./gradlew \
+            :common:testDebugUnitTest \
+            :youtubeapi:testDebugUnitTest --tests "*WebSessionTest*" --tests "*JsonPath*" \
+            :mobile:testStmobileDebugUnitTest \
+              --tests "*ParametricEqTest*" \
+              --tests "*HeadphoneEqTest*" \
+              --tests "*MeeTuneSpatialTest*" \
+              --tests "*KaraokeEngineTest*" \
+              --tests "*MeeTuneKaraokeTest*" \
+              --tests "*MeeTuneBeatsTest*" \
+              --tests "*AutoEqNativeTest*" \
+              --tests "*ChannelAvatarsTest*" \
+              --tests "*MobileSearchSubmitTest*" \
+            --no-daemon
+
+      - name: Build production Release and Debug APKs
+        run: ./gradlew :mobile:assembleStmobileRelease :mobile:assembleStmobileDebug --no-daemon
+
+      - name: Collect release artifacts
+        id: meta
+        run: |
+          mkdir -p dist
+          cp mobile/build/outputs/renamed_apks/stmobileRelease/*.apk dist/
+          version_name=$(grep -oP 'versionName\b.*"\K[0-9]+\.[0-9]+\.[0-9]+[^"]*' mobile/build.gradle | tail -n 1)
+          if [ -z "$version_name" ]; then
+            version_name="0.0.0"
+          fi
+          version_num=$(echo "$version_name" | awk '{print $1}')
+          echo "name=$version_name" >> "$GITHUB_OUTPUT"
+          echo "version=$version_num" >> "$GITHUB_OUTPUT"
+          ls -lh dist
+
+      - name: Upload APK build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: meetube-apks-${{ steps.meta.outputs.version }}
+          path: dist/*.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: >-
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          META_NAME: ${{ steps.meta.outputs.name }}
+          META_VER: ${{ steps.meta.outputs.version }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            TAG="${INPUT_TAG:-v${META_VER}-${GITHUB_SHA::7}}"
+          else
+            TAG="$REF_NAME"
+          fi
+          VERSION_IN_TAG="${TAG#v}"
+
+          # Generate in-app updater manifest if tag matches CHANGELOG.md & build.gradle
+          if python3 tools/update_manifest.py --tag "$TAG" --dist dist --out dist/meetube.json 2>/dev/null; then
+            echo "Generated dist/meetube.json for $TAG"
+          else
+            echo "::notice::Skipping update_manifest.py (tag $TAG differs from CHANGELOG.md header $META_VER)"
+          fi
+
+          awk -v h="## $META_NAME" '$0 == h {on=1; next} on && /^## / {exit} on' CHANGELOG.md > changes.md || true
+          base_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          {
+            echo "### Download (Built with Rust 64-bit Parametric EQ & Native DSP)"
+            echo
+            echo "| Architecture | APK |"
+            echo "| :--- | :--- |"
+            for apk in dist/*.apk; do
+              fname=$(basename "$apk")
+              echo "| **$fname** | [Download]($base_url/$fname) |"
+            done
+            if [ -s changes.md ]; then
+              echo
+              cat changes.md
+            fi
+          } > notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "MeeTube $META_NAME ($TAG)" \
+              --notes-file notes.md \
+              --target "$GITHUB_SHA"
+          fi

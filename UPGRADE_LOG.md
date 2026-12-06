@@ -105,4 +105,8 @@ Fork (`origin`): `https://github.com/BrutalDesu/meetube.git`
 
 ## 6. Automated GitHub Actions CI & Release Workflow
 
-_Pending configuration..._
+- Created [`.github/workflows/build-release.yml`](.github/workflows/build-release.yml) (superseding the pre-Rust `release.yml`):
+  - **Triggers**: `push` to `main` and `feat/**`, `pull_request` to `main`, version tags `v*`, and `workflow_dispatch` (with optional `publish_release` and `release_tag` inputs).
+  - **Environment & Toolchains**: Recursive submodule checkout (`BrutalDesu/MediaServiceCore` included), Temurin JDK 21 with Gradle cache, Android SDK (`compileSdk 37`, `build-tools 36.0.0`, NDK `28.0.13004108`, `cmdline-tools;latest` with non-interactive license acceptance), and `dtolnay/rust-toolchain@stable` with all 4 Android targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `i686-linux-android`, `x86_64-linux-android`) + `Swatinem/rust-cache@v2`.
+  - **Checks**: Runs `cargo test --locked --manifest-path rust/meetube_dsp/Cargo.toml`, `:mobile:buildRustDspAndroid`, `:mobile:lintStmobileDebug -PtranslationLint`, `:common:testDebugUnitTest`, `:youtubeapi:testDebugUnitTest` (`WebSessionTest`, `JsonPath*`), and `:mobile:testStmobileDebugUnitTest` Rust DSP/EQ/issue suites.
+  - **Artifacts & Release Publishing**: Builds `:mobile:assembleStmobileRelease` and `:mobile:assembleStmobileDebug` (signed when `SIGNING_KEY` / keystore secrets are provided, clean unsigned fallback on forks), uploads split + universal APKs as workflow artifacts, generates `meetube.json` via `tools/update_manifest.py` when tag matches, and publishes idempotently via `gh release create` / `gh release upload` on `v*` tags or `workflow_dispatch` with `publish_release=true`.
