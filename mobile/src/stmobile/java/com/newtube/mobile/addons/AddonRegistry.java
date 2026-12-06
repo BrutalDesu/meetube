@@ -219,6 +219,13 @@ public final class AddonRegistry {
         if (parsed == null) {
             return null;
         }
+        File baseDir = mStoreFile.getParentFile();
+        if (baseDir != null) {
+            AddonModels.StreamResolution offline = AddonOfflineCache.resolveCachedStream(baseDir, addonUri);
+            if (offline != null) {
+                return offline;
+            }
+        }
         MusicAddonProvider provider = provider(parsed.providerId);
         if (provider == null) {
             throw new IOException("Addon provider not installed: " + parsed.providerId);

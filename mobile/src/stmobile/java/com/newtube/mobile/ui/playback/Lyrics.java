@@ -57,8 +57,9 @@ import okhttp3.ResponseBody;
  * <p>What each source answered is kept with the song ({@link Song}), so the listener can switch to
  * another provider's lyrics (LyricsSheet's provider chooser).
  */
-final class Lyrics {
+public final class Lyrics {
     private static final String LRCLIB = "https://lrclib.net/api/search?track_name=";
+    private static final String LRCLIB_GET = "https://lrclib.net/api/get?track_name=";
     static final String AGENT = "MeeTube (https://github.com/yashoncode/meetube)";
     /** How far a recording's length may be from the video's for its timing to be this video's. */
     static final int SAME_LENGTH_S = 3;
@@ -379,10 +380,153 @@ final class Lyrics {
     }
 
     @Nullable
+    private static Hit queryLrclibGet(String title, String artist, @Nullable String album, int seconds) {
+        if (artist == null || artist.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            StringBuilder url = new StringBuilder(LRCLIB_GET)
+                    .append(URLEncoder.encode(title, "UTF-8"))
+                    .append("&artist_name=").append(URLEncoder.encode(artist.trim(), "UTF-8"));
+            if (album != null && !album.trim().isEmpty()) {
+                url.append("&album_name=").append(URLEncoder.encode(album.trim(), "UTF-8"));
+            }
+            if (seconds > 0) {
+                url.append("&duration=").append(seconds);
+            }
+            JSONObject hit = new JSONObject(LyricsSources.get(url.toString()));
+            return new Hit(
+                    hit.optString("artistName", artist),
+                    hit.optDouble("duration", seconds),
+                    hit.isNull("syncedLyrics") ? null : hit.optString("syncedLyrics"),
+                    hit.isNull("plainLyrics") ? null : hit.optString("plainLyrics"));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    public static String fetchRawLrcForMetadata(
+            @Nullable String title, @Nullable String artist, @Nullable String album, int seconds) {
+        if (title == null || title.trim().isEmpty()) {
+            return null;
+        }
+        String cleanT = cleanTitle(title, artist != null ? artist : "");
+        String safeArtist = artist != null ? artist.trim() : "";
+        Hit direct = queryLrclibGet(cleanT, safeArtist, album, seconds);
+        if (direct != null) {
+            if (direct.synced != null && !direct.synced.trim().isEmpty()) return direct.synced;
+            if (direct.plain != null && !direct.plain.trim().isEmpty()) return direct.plain;
+        }
+        try {
+            JSONArray answer = new JSONArray(LyricsSources.get(LRCLIB + URLEncoder.encode(cleanT, "UTF-8")));
+            List<Hit> hits = new ArrayList<>();
+            for (int i = 0; i < answer.length(); i++) {
+                JSONObject hit = answer.optJSONObject(i);
+                if (hit != null) {
+                    hits.add(new Hit(hit.optString("artistName"), hit.optDouble("duration", 0),
+                            hit.isNull("syncedLyrics") ? null : hit.optString("syncedLyrics"),
+                            hit.isNull("plainLyrics") ? null : hit.optString("plainLyrics")));
+                }
+            }
+            Hit hit = pick(hits, safeArtist, seconds);
+            if (hit != null) {
+                if (hit.synced != null && !hit.synced.trim().isEmpty()) return hit.synced;
+                return hit.plain;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    public static void fetchExternal(
+            android.content.Context context,
+            com.liskovsoft.smartyoutubetv2.common.app.models.data.Video video,
+            java.util.function.Consumer<Lyrics> onReady) {
+        Handler main = new Handler(Looper.getMainLooper());
+        android.content.Context app = context.getApplicationContext();
+        POOL.execute(() -> {
+            Lyrics result = findExternalSync(app, video);
+            main.post(() -> onReady.accept(result));
+        });
+    }
+
+    @Nullable
+    public static Lyrics findExternalSync(
+            android.content.Context context,
+            com.liskovsoft.smartyoutubetv2.common.app.models.data.Video video) {
+        if (video == null || video.videoId == null) return null;
+        String title = video.getTitle() != null ? video.getTitle() : "";
+        String artist = video.getAuthor() != null ? video.getAuthor() : "";
+        int seconds = (int) Math.max(0L, video.getDurationMs() / 1000L);
+
+        if (com.newtube.mobile.addons.AddonModels.isAddonUri(video.videoId)) {
+            String cachedLrc = com.newtube.mobile.addons.AddonOfflineCache.readCachedLyricsLrc(context, video.videoId);
+            if (cachedLrc != null && !cachedLrc.trim().isEmpty()) {
+                Lyrics l = fromRawText(cachedLrc, title, artist, "Cached LRC");
+                if (l != null) return l;
+            }
+            com.newtube.mobile.addons.AddonModels.AddonTrack cachedTrack =
+                    com.newtube.mobile.addons.AddonRegistry.instance(context).cachedTrack(video.videoId);
+            String album = cachedTrack != null ? cachedTrack.album : null;
+            String raw = fetchRawLrcForMetadata(title, artist, album, seconds);
+            return raw != null ? fromRawText(raw, title, artist, "LRCLIB") : null;
+        }
+
+        if (com.newtube.mobile.ui.meetune.MeeTuneLocal.is(video.videoId)) {
+            String embedded = com.newtube.mobile.ui.meetune.MeeTuneLocal.readEmbeddedLyrics(context, video.videoId);
+            if (embedded != null && STAMP.matcher(embedded).find()) {
+                Lyrics parsed = parseLrc(embedded, title, artist, "Embedded");
+                if (!parsed.lines.isEmpty()) return parsed;
+            }
+            String synced = fetchRawLrcForMetadata(title, artist, null, seconds);
+            if (synced != null && STAMP.matcher(synced).find()) {
+                Lyrics parsed = parseLrc(synced, title, artist, "LRCLIB");
+                if (!parsed.lines.isEmpty()) return parsed;
+            }
+            if (embedded != null && !embedded.trim().isEmpty()) {
+                return fromRawText(embedded, title, artist, "Embedded");
+            }
+            return synced != null ? fromRawText(synced, title, artist, "LRCLIB") : null;
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Lyrics fromRawText(String raw, String title, String artist, String source) {
+        if (STAMP.matcher(raw).find()) {
+            Lyrics parsed = parseLrc(raw, title, artist, source);
+            if (!parsed.lines.isEmpty()) return parsed;
+        }
+        List<String> lines = new ArrayList<>();
+        for (String line : raw.trim().split("\n")) {
+            String cleaned = WORD_STAMP.matcher(STAMP.matcher(line).replaceAll("")).replaceAll("").trim();
+            if (!cleaned.isEmpty()) lines.add(cleaned);
+        }
+        return lines.isEmpty() ? null : new Lyrics(title, artist, lines, null, source);
+    }
+
+    @Nullable
     private static Lyrics lrclib(LyricsSources.Query query) throws IOException, JSONException {
         String title = query.title;
         String artist = query.artist;
         int seconds = query.seconds;
+        Hit exact = queryLrclibGet(title, artist, null, seconds);
+        if (exact != null) {
+            if (exact.synced != null && (seconds <= 0 || Math.abs(exact.duration - seconds) <= SAME_LENGTH_S)) {
+                Lyrics parsed = parseLrc(exact.synced, title, artist, "LRCLIB");
+                if (!parsed.lines.isEmpty()) return parsed;
+            }
+            if (exact.plain != null && !exact.plain.trim().isEmpty()) {
+                List<String> lines = new ArrayList<>();
+                for (String line : exact.plain.trim().split("\n")) {
+                    lines.add(WORD_STAMP.matcher(STAMP.matcher(line).replaceAll("")).replaceAll("").trim());
+                }
+                if (lines.size() >= MIN_LINES) {
+                    return new Lyrics(title, artist, lines, null, "LRCLIB");
+                }
+            }
+        }
         JSONArray answer = new JSONArray(LyricsSources.get(LRCLIB + URLEncoder.encode(title, "UTF-8")));
         List<Hit> hits = new ArrayList<>();
         for (int i = 0; i < answer.length(); i++) {

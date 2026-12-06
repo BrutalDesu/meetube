@@ -585,6 +585,13 @@ final class MeeTuneSettings {
         tip(card, R.drawable.ic_meetune_lyrics, getString(R.string.meetune_download_lyrics),
                 getString(R.string.meetune_download_lyrics_summary), MeeTune.downloadLyrics(mActivity), false,
                 v -> MeeTune.setDownloadLyrics(mActivity, !MeeTune.downloadLyrics(mActivity)));
+        card.addView(divider());
+        int addonCached = com.newtube.mobile.addons.AddonOfflineCache.cachedCount(mActivity);
+        double addonMb = com.newtube.mobile.addons.AddonOfflineCache.totalBytes(mActivity) / (1024.0 * 1024.0);
+        row(card, R.drawable.ic_meetune_addon, getString(R.string.meetune_addon_offline_cache),
+                addonCached == 0 ? getString(R.string.meetune_addon_offline_cache_empty)
+                        : mActivity.getString(R.string.meetune_addon_offline_cache_summary, addonCached, addonMb),
+                null, true, v -> mHost.open(ADD_ONS));
         note(R.string.meetune_downloads_note);
     }
 

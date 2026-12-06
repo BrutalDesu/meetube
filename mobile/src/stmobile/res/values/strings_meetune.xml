@@ -310,6 +310,18 @@
     <string name="meetune_device_profile">Per-device audio auto-profiles</string>
     <string name="meetune_device_profile_summary">Automatically saves and switches EQ, AutoEq, BS2B, LUFS and IR per output device</string>
     <string name="meetune_device_active">Active output device</string>
+    <string name="meetune_addon_download_offline">Download offline (Hi-Res)</string>
+    <string name="meetune_addon_remove_offline">Remove offline download</string>
+    <string name="meetune_addon_download_album">Download album offline</string>
+    <string name="meetune_addon_offline_started">Downloading Hi-Res audio &amp; lyrics offline…</string>
+    <string name="meetune_addon_offline_saved">Saved offline for lossless playback</string>
+    <string name="meetune_addon_offline_failed">Offline addon download failed</string>
+    <string name="meetune_addon_offline_removed">Removed from offline addon cache</string>
+    <string name="meetune_addon_offline_album_done">Downloaded %1$d album tracks offline</string>
+    <string name="meetune_addon_offline_cache">Offline addon cache</string>
+    <string name="meetune_addon_offline_cache_empty">No offline addon tracks downloaded yet</string>
+    <string name="meetune_addon_offline_cache_summary">%1$d tracks • %2$.1f MB</string>
+    <string name="meetune_addon_offline_clear_all">Clear offline addon cache</string>
     <!-- Settings: Streaming quality and Downloads -->
     <string name="meetune_set_stream">Streaming quality</string>
     <string name="meetune_set_stream_wifi">Streaming quality on Wi-Fi</string>

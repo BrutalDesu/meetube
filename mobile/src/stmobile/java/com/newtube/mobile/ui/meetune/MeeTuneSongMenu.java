@@ -172,22 +172,83 @@ public final class MeeTuneSongMenu {
             MeeTune.queue(a, item, false);
             MobileSnackbar.show(a, R.string.meetune_queued);
         });
-        com.newtube.mobile.downloads.DownloadItem saved = MeeTune.songDownload(a, item.videoId);
-        if (saved != null) { // already on the phone (or coming): its Delete instead of a second Download
-            row(content, R.drawable.ic_meetune_delete, a.getString(R.string.mobile_download_delete), null, () -> {
-                popup.dismiss();
-                com.newtube.mobile.downloads.DownloadMenu.delete(a, saved);
-                com.newtube.mobile.ui.playback.MeeTunePlayerSkin.forgetLyrics(a, saved.videoId);
-                MobileSnackbar.show(a, R.string.meetune_download_deleted);
-                if (a instanceof MeeTuneActivity) ((MeeTuneActivity) a).downloadsChanged();
-            });
-        } else row(content, R.drawable.ic_meetune_download, a.getString(R.string.meetune_download), null, () -> {
-            popup.dismiss();
-            com.newtube.mobile.downloads.DownloadPicker.show(a, MeeTune.video(item), MeeTune.downloadQuality(a));
-            if (MeeTune.downloadLyrics(a)) {
-                com.newtube.mobile.ui.playback.MeeTunePlayerSkin.keepLyrics(a, MeeTune.video(item));
+        if (com.newtube.mobile.addons.AddonModels.isAddonUri(item.videoId)) {
+            boolean offlineCached = com.newtube.mobile.addons.AddonOfflineCache.isCached(a, item.videoId);
+            if (offlineCached) {
+                row(content, R.drawable.ic_meetune_delete, a.getString(R.string.meetune_addon_remove_offline), null, () -> {
+                    popup.dismiss();
+                    com.newtube.mobile.addons.AddonOfflineCache.removeCachedTrack(a, item.videoId);
+                    MobileSnackbar.show(a, R.string.meetune_addon_offline_removed);
+                    if (a instanceof MeeTuneActivity) ((MeeTuneActivity) a).downloadsChanged();
+                });
+            } else {
+                row(content, R.drawable.ic_meetune_download, a.getString(R.string.meetune_addon_download_offline), null, () -> {
+                    popup.dismiss();
+                    MobileSnackbar.show(a, R.string.meetune_addon_offline_started);
+                    com.newtube.mobile.addons.AddonModels.AddonTrack cached =
+                            com.newtube.mobile.addons.AddonRegistry.instance(a).cachedTrack(item.videoId);
+                    com.newtube.mobile.addons.AddonModels.ParsedAddonUri parsed =
+                            com.newtube.mobile.addons.AddonModels.parseAddonUri(item.videoId);
+                    if (cached == null && parsed != null) {
+                        String albumCid = null;
+                        if (item.albumId != null) {
+                            com.newtube.mobile.addons.AddonModels.ParsedAddonUri pa =
+                                    com.newtube.mobile.addons.AddonModels.parseAddonUri(item.albumId);
+                            if (pa != null) albumCid = pa.trackId;
+                        }
+                        cached = new com.newtube.mobile.addons.AddonModels.AddonTrack(
+                                parsed.providerId, parsed.trackId,
+                                item.title != null ? item.title : "Track",
+                                item.artist != null ? item.artist : "",
+                                item.album, albumCid, null, 0L, item.art, item.qualityBadge,
+                                null, 0, 0, 0, null);
+                    }
+                    if (cached != null) {
+                        com.newtube.mobile.addons.AddonOfflineCache.downloadTrackAsync(a, cached, ok -> a.runOnUiThread(() -> {
+                            MobileSnackbar.show(a, Boolean.TRUE.equals(ok)
+                                    ? R.string.meetune_addon_offline_saved : R.string.meetune_addon_offline_failed);
+                            if (Boolean.TRUE.equals(ok) && a instanceof MeeTuneActivity) {
+                                ((MeeTuneActivity) a).downloadsChanged();
+                            }
+                        }));
+                    }
+                });
             }
-        });
+            if (item.albumId != null) {
+                com.newtube.mobile.addons.AddonModels.ParsedAddonUri parsedAlbum =
+                        com.newtube.mobile.addons.AddonModels.parseAddonUri(item.albumId);
+                if (parsedAlbum != null) {
+                    row(content, R.drawable.ic_meetune_album, a.getString(R.string.meetune_addon_download_album), item.album, () -> {
+                        popup.dismiss();
+                        MobileSnackbar.show(a, R.string.meetune_addon_offline_started);
+                        com.newtube.mobile.addons.AddonOfflineCache.downloadAlbumAsync(
+                                a, parsedAlbum.providerId, parsedAlbum.trackId, count -> a.runOnUiThread(() -> {
+                                    MobileSnackbar.show(a, count != null && count > 0
+                                            ? a.getString(R.string.meetune_addon_offline_album_done, count)
+                                            : a.getString(R.string.meetune_addon_offline_failed));
+                                    if (a instanceof MeeTuneActivity) ((MeeTuneActivity) a).downloadsChanged();
+                                }));
+                    });
+                }
+            }
+        } else {
+            com.newtube.mobile.downloads.DownloadItem saved = MeeTune.songDownload(a, item.videoId);
+            if (saved != null) { // already on the phone (or coming): its Delete instead of a second Download
+                row(content, R.drawable.ic_meetune_delete, a.getString(R.string.mobile_download_delete), null, () -> {
+                    popup.dismiss();
+                    com.newtube.mobile.downloads.DownloadMenu.delete(a, saved);
+                    com.newtube.mobile.ui.playback.MeeTunePlayerSkin.forgetLyrics(a, saved.videoId);
+                    MobileSnackbar.show(a, R.string.meetune_download_deleted);
+                    if (a instanceof MeeTuneActivity) ((MeeTuneActivity) a).downloadsChanged();
+                });
+            } else row(content, R.drawable.ic_meetune_download, a.getString(R.string.meetune_download), null, () -> {
+                popup.dismiss();
+                com.newtube.mobile.downloads.DownloadPicker.show(a, MeeTune.video(item), MeeTune.downloadQuality(a));
+                if (MeeTune.downloadLyrics(a)) {
+                    com.newtube.mobile.ui.playback.MeeTunePlayerSkin.keepLyrics(a, MeeTune.video(item));
+                }
+            });
+        }
         row(content, R.drawable.ic_meetune_broom, a.getString(R.string.meetune_uncache), null, () -> {
             popup.dismiss();
             String id = item.videoId;

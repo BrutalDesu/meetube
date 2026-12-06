@@ -1724,6 +1724,17 @@ public final class MeeTunePlayerSkin {
             showLyrics();
             return;
         }
+        if (com.newtube.mobile.ui.meetune.MeeTuneLocal.is(id)
+                || com.newtube.mobile.addons.AddonModels.isAddonUri(id)) {
+            showLyrics();
+            Lyrics.fetchExternal(mRoot.getContext(), video, external -> {
+                if (!id.equals(mVideoId)) return;
+                mLyricsAsked = true;
+                mLyrics = external;
+                showLyrics();
+            });
+            return;
+        }
         showLyrics();
         Lyrics.fetch(id, video.getTitle() != null ? video.getTitle() : "",
                 video.getAuthor() != null ? video.getAuthor() : "", song -> {
@@ -1735,7 +1746,10 @@ public final class MeeTunePlayerSkin {
     }
 
     private static java.io.File lyricsFile(Context context, String videoId) {
-        return new java.io.File(context.getFilesDir(), "meetune_lyrics/" + videoId + ".lrc");
+        String safe = videoId != null && (videoId.contains("/") || videoId.contains(":"))
+                ? videoId.replaceAll("[^a-zA-Z0-9._-]", "_")
+                : videoId;
+        return new java.io.File(context.getFilesDir(), "meetune_lyrics/" + safe + ".lrc");
     }
 
     /**

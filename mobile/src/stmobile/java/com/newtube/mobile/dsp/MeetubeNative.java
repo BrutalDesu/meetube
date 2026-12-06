@@ -331,4 +331,17 @@ public final class MeetubeNative {
 
     public static native void nativeEnginePollStatus(
             long handle, long[] outLongs14, double[] outDoubles4);
+
+    // -------------------------------------------------------------------------
+    // Native Lofty Hi-Res Audio Tag, Property & Artwork Scanner
+    // -------------------------------------------------------------------------
+
+    @Nullable
+    public static native String nativeScanLibraryFolder(String folderPath);
+
+    @Nullable
+    public static native String nativeInspectAudioFile(String filePath);
+
+    @Nullable
+    public static native byte[] nativeExtractAudioArtwork(String filePath);
 }

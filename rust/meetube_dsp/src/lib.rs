@@ -10,6 +10,7 @@ pub mod hrtf_tables;
 pub mod jni_bridge;
 pub mod lufs;
 pub mod ringbuf;
+pub mod scanner;
 pub mod spatial;
 pub mod spectrum;
 pub mod stft;

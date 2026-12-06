@@ -1944,3 +1944,64 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEnginePol
         let _ = env.set_double_array_region(&out_doubles, 0, &doubles);
     }
 }
+
+// =========================================================================
+// Native Lofty Library Scanner & Metadata Inspector JNI
+// =========================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeScanLibraryFolder(
+    mut env: JNIEnv,
+    _class: JClass,
+    folder_path: JString,
+) -> jstring {
+    let Ok(p) = env.get_string(&folder_path) else {
+        return std::ptr::null_mut();
+    };
+    let path_str: String = p.into();
+    let tracks = crate::scanner::scan_library_folder(std::path::Path::new(&path_str));
+    let json = crate::scanner::tracks_to_json_array(&tracks);
+    match env.new_string(json) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeInspectAudioFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_path: JString,
+) -> jstring {
+    let Ok(p) = env.get_string(&file_path) else {
+        return std::ptr::null_mut();
+    };
+    let path_str: String = p.into();
+    let Some(track) = crate::scanner::inspect_audio_file(std::path::Path::new(&path_str)) else {
+        return std::ptr::null_mut();
+    };
+    let json = crate::scanner::track_to_json(&track);
+    match env.new_string(json) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeExtractAudioArtwork(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_path: JString,
+) -> jni::sys::jbyteArray {
+    let Ok(p) = env.get_string(&file_path) else {
+        return std::ptr::null_mut();
+    };
+    let path_str: String = p.into();
+    let Some(bytes) = crate::scanner::extract_artwork_bytes(std::path::Path::new(&path_str)) else {
+        return std::ptr::null_mut();
+    };
+    match env.byte_array_from_slice(&bytes) {
+        Ok(arr) => arr.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}

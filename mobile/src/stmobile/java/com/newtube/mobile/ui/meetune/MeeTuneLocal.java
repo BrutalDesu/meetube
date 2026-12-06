@@ -26,7 +26,60 @@ import java.util.TreeSet;
  * indexes), read from MediaStore. A song's id is {@code local:<MediaStore id>}: MeeTune.offline plays
  * it from its file, so it works in a queue, a phone playlist and History like any song, with no network.
  */
-final class MeeTuneLocal {
+public final class MeeTuneLocal {
+    public static final class LoftyTrackInfo {
+        public final String path;
+        public final String title;
+        public final String artist;
+        public final String album;
+        public final int trackNumber;
+        public final long durationMs;
+        public final int sampleRateHz;
+        public final int bitDepth;
+        public final int channels;
+        public final int bitrateKbps;
+        public final String codec;
+        @Nullable public final String lyrics;
+        public final boolean hasArtwork;
+
+        public LoftyTrackInfo(
+                String path, String title, String artist, String album, int trackNumber,
+                long durationMs, int sampleRateHz, int bitDepth, int channels,
+                int bitrateKbps, String codec, @Nullable String lyrics, boolean hasArtwork) {
+            this.path = path;
+            this.title = title;
+            this.artist = artist;
+            this.album = album;
+            this.trackNumber = trackNumber;
+            this.durationMs = durationMs;
+            this.sampleRateHz = sampleRateHz;
+            this.bitDepth = bitDepth;
+            this.channels = channels;
+            this.bitrateKbps = bitrateKbps;
+            this.codec = codec;
+            this.lyrics = lyrics;
+            this.hasArtwork = hasArtwork;
+        }
+
+        public String qualityBadge() {
+            StringBuilder sb = new StringBuilder();
+            if (codec != null && !codec.isEmpty()) sb.append(codec);
+            if (bitDepth > 0) {
+                if (sb.length() > 0) sb.append(" \u2022 ");
+                sb.append(bitDepth).append("-bit");
+            }
+            if (sampleRateHz > 0) {
+                if (sb.length() > 0) sb.append(" \u2022 ");
+                if (sampleRateHz % 1000 == 0) sb.append(sampleRateHz / 1000).append("kHz");
+                else sb.append(String.format(Locale.US, "%.1fkHz", sampleRateHz / 1000.0));
+            }
+            return sb.toString();
+        }
+    }
+
+    private static final java.util.Map<String, LoftyTrackInfo> sLoftyCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     /** The Library's Phone music card and page. */
     static final String PAGE = "meetune:local";
     private static final String PREFIX = "local:";
@@ -36,7 +89,7 @@ final class MeeTuneLocal {
     private MeeTuneLocal() {
     }
 
-    static boolean is(@Nullable String videoId) {
+    public static boolean is(@Nullable String videoId) {
         return videoId != null && videoId.startsWith(PREFIX);
     }
 
@@ -162,6 +215,28 @@ final class MeeTuneLocal {
                     item.album = c.getString(3);
                     item.art = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), c.getLong(4)).toString();
                     long ms = c.getLong(5);
+                    if (data != null && !data.isEmpty()) {
+                        LoftyTrackInfo meta = inspectFile(data);
+                        if (meta != null) {
+                            if ((item.title == null || item.title.isEmpty()) && !meta.title.isEmpty()) {
+                                item.title = meta.title;
+                            }
+                            if ((item.artist == null || item.artist.isEmpty()) && !meta.artist.isEmpty()) {
+                                item.artist = meta.artist;
+                                item.subtitle = meta.artist;
+                            }
+                            if ((item.album == null || item.album.isEmpty()) && !meta.album.isEmpty()) {
+                                item.album = meta.album;
+                            }
+                            String badge = meta.qualityBadge();
+                            if (!badge.isEmpty()) {
+                                item.qualityBadge = badge;
+                            }
+                            if (ms <= 0 && meta.durationMs > 0) {
+                                ms = meta.durationMs;
+                            }
+                        }
+                    }
                     item.duration = ms > 0 ? String.format(Locale.ROOT, "%d:%02d", ms / 60000, ms / 1000 % 60) : null;
                     shelf.items.add(item);
                 }
@@ -199,5 +274,105 @@ final class MeeTuneLocal {
 
     private static boolean containsIgnoreCase(@Nullable String text, String needleLower) {
         return text != null && text.toLowerCase(Locale.ROOT).contains(needleLower);
+    }
+
+    public static List<LoftyTrackInfo> scanFolderNative(java.io.File folder) {
+        if (folder == null || !folder.isDirectory()
+                || !com.newtube.mobile.dsp.MeetubeNative.isAvailable()) {
+            return Collections.emptyList();
+        }
+        String raw = com.newtube.mobile.dsp.MeetubeNative.nativeScanLibraryFolder(folder.getAbsolutePath());
+        if (raw == null || raw.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<LoftyTrackInfo> out = new ArrayList<>();
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                LoftyTrackInfo t = fromJson(arr.optJSONObject(i));
+                if (t != null) {
+                    out.add(t);
+                }
+            }
+        } catch (org.json.JSONException ignored) {
+        }
+        return out;
+    }
+
+    @Nullable
+    public static LoftyTrackInfo inspectFile(@Nullable String path) {
+        if (path == null || path.isEmpty() || !com.newtube.mobile.dsp.MeetubeNative.isAvailable()) {
+            return null;
+        }
+        java.io.File f = new java.io.File(path);
+        if (!f.isFile()) {
+            return null;
+        }
+        String cacheKey = path + "|" + f.lastModified();
+        LoftyTrackInfo cached = sLoftyCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        String raw = com.newtube.mobile.dsp.MeetubeNative.nativeInspectAudioFile(path);
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        try {
+            LoftyTrackInfo parsed = fromJson(new org.json.JSONObject(raw));
+            if (parsed != null) {
+                if (sLoftyCache.size() > 4000) {
+                    sLoftyCache.clear();
+                }
+                sLoftyCache.put(cacheKey, parsed);
+            }
+            return parsed;
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Nullable
+    public static String readEmbeddedLyrics(Context context, @Nullable String localVideoId) {
+        if (context == null || !is(localVideoId)) {
+            return null;
+        }
+        try {
+            long id = Long.parseLong(localVideoId.substring(PREFIX.length()));
+            Uri contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id);
+            String[] cols = new String[] {MediaStore.Audio.Media.DATA};
+            try (Cursor c = context.getContentResolver().query(contentUri, cols, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    String path = c.getString(0);
+                    LoftyTrackInfo info = inspectFile(path);
+                    if (info != null && info.lyrics != null && !info.lyrics.trim().isEmpty()) {
+                        return info.lyrics;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    @Nullable
+    private static LoftyTrackInfo fromJson(@Nullable org.json.JSONObject obj) {
+        if (obj == null) return null;
+        String lyrics = obj.has("lyrics") && !obj.isNull("lyrics") ? obj.optString("lyrics", "") : null;
+        if (lyrics != null && lyrics.isEmpty()) lyrics = null;
+        return new LoftyTrackInfo(
+                obj.optString("path"),
+                obj.optString("title"),
+                obj.optString("artist"),
+                obj.optString("album"),
+                obj.optInt("track", 0),
+                obj.optLong("durationMs", 0L),
+                obj.optInt("sampleRate", 0),
+                obj.optInt("bitDepth", 0),
+                obj.optInt("channels", 0),
+                obj.optInt("bitrate", 0),
+                obj.optString("codec"),
+                lyrics,
+                obj.optBoolean("hasArtwork", false));
     }
 }

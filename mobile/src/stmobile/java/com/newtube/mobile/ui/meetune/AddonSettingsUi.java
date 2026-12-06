@@ -89,6 +89,43 @@ final class AddonSettingsUi {
                 activity.getString(R.string.meetune_addon_install_json_summary),
                 null, true, v -> showInstallJsonDialog(settings, activity, registry));
         settings.note(R.string.meetune_addons_hires_note);
+
+        LinearLayout cacheCard = settings.card();
+        int cachedCount = com.newtube.mobile.addons.AddonOfflineCache.cachedCount(activity);
+        double cachedMb = com.newtube.mobile.addons.AddonOfflineCache.totalBytes(activity) / (1024.0 * 1024.0);
+        String cacheSummary = cachedCount == 0
+                ? activity.getString(R.string.meetune_addon_offline_cache_empty)
+                : activity.getString(R.string.meetune_addon_offline_cache_summary, cachedCount, cachedMb);
+        settings.row(cacheCard, R.drawable.ic_meetune_download,
+                activity.getString(R.string.meetune_addon_offline_cache),
+                cacheSummary, null, cachedCount > 0, v -> showOfflineCacheDialog(settings, activity));
+    }
+
+    private static void showOfflineCacheDialog(MeeTuneSettings settings, Activity activity) {
+        List<com.newtube.mobile.addons.AddonModels.AddonTrack> tracks =
+                com.newtube.mobile.addons.AddonOfflineCache.listCachedTracks(activity);
+        if (tracks.isEmpty()) {
+            Toast.makeText(activity, R.string.meetune_addon_offline_cache_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CharSequence[] items = new CharSequence[tracks.size()];
+        for (int i = 0; i < tracks.size(); i++) {
+            com.newtube.mobile.addons.AddonModels.AddonTrack t = tracks.get(i);
+            items[i] = t.title + " — " + t.artist + " (" + t.effectiveQualityLabel() + ")";
+        }
+        new MaterialAlertDialogBuilder(activity, R.style.MobileAlertDialog)
+                .setTitle(R.string.meetune_addon_offline_cache)
+                .setItems(items, (d, which) -> {
+                    com.newtube.mobile.addons.AddonModels.AddonTrack picked = tracks.get(which);
+                    com.newtube.mobile.addons.AddonOfflineCache.removeCachedTrack(activity, picked.addonUri());
+                    settings.rebuild();
+                })
+                .setPositiveButton(R.string.meetune_addon_offline_clear_all, (d, w) -> {
+                    com.newtube.mobile.addons.AddonOfflineCache.clearAll(activity);
+                    settings.rebuild();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     private static void showManagePicker(

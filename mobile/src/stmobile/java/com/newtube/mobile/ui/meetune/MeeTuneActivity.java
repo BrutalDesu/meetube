@@ -1082,6 +1082,10 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         item.title = track.title;
         item.artist = track.artist;
         item.album = track.album;
+        item.albumId = track.albumId != null && !track.albumId.isEmpty()
+                ? com.newtube.mobile.addons.AddonModels.makeAddonUri(track.providerId, track.albumId) : null;
+        item.artistId = track.artistId != null && !track.artistId.isEmpty()
+                ? com.newtube.mobile.addons.AddonModels.makeAddonUri(track.providerId, track.artistId) : null;
         item.subtitle = track.album != null && !track.album.isEmpty()
                 ? track.artist + " \u2022 " + track.album
                 : track.artist;
