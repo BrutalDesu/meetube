@@ -574,6 +574,53 @@ mod tests {
     }
 
     #[test]
+    fn trigger_mix_preserves_pcm_feeder_standby_when_intro_has_silence() {
+        use crate::automix::MixMode;
+        use crate::engine::DualDeckEngine;
+
+        let engine = DualDeckEngine::new();
+        let rate = 48_000;
+        let frames = rate as usize * 2;
+
+        engine.open_pcm_feeder(0, rate, 2, 180_000, true);
+        engine.open_pcm_feeder(1, rate, 2, 180_000, false);
+
+        // Deck 0 plays active tone; Deck 1 standby starts with 400ms silence then 1.6s audio.
+        let mut d0 = vec![0.0f32; frames * 2];
+        let mut d1 = vec![0.0f32; frames * 2];
+        let silence_frames = (rate as usize * 400) / 1000;
+        for f in 0..frames {
+            let s0 = (0.4 * (2.0 * PI * 330.0 * f as f64 / rate as f64).sin()) as f32;
+            d0[f * 2] = s0;
+            d0[f * 2 + 1] = s0;
+            if f >= silence_frames {
+                let s1 = (0.45 * (2.0 * PI * 660.0 * f as f64 / rate as f64).sin()) as f32;
+                d1[f * 2] = s1;
+                d1[f * 2 + 1] = s1;
+            }
+        }
+        assert_eq!(engine.push_pcm_f32(0, &d0, 2), frames);
+        assert_eq!(engine.push_pcm_f32(1, &d1, 2), frames);
+        assert!(engine.deck_buffered_ms(1) >= 1_900);
+
+        engine.set_mix_config(MixMode::SmartDjMix, 1_000);
+        assert!(engine.trigger_mix_to(1, -1));
+        assert!(
+            engine.deck_buffered_ms(1) >= 1_900,
+            "PCM feeder standby buffer was flushed on trigger_mix_to: {} ms",
+            engine.deck_buffered_ms(1)
+        );
+
+        let mut out = vec![0.0f32; 1024 * 2];
+        for _ in 0..55 {
+            engine.render_block_f32(&mut out, rate);
+        }
+        let snap = engine.status_snapshot();
+        assert_eq!(snap.active_deck, 1);
+        assert!(!snap.mix_active);
+    }
+
+    #[test]
     fn automix_crossover_unity_and_beatmatch_planning() {
         use crate::automix::{plan_beatmatch, DeckBeatInfo, MixMode, ThreeBandCrossover};
 

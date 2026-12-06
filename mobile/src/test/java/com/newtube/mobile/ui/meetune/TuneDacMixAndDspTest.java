@@ -39,6 +39,10 @@ public class TuneDacMixAndDspTest {
     @Test
     public void mixModeWindowAndDspPreferencesClampAndPersist() {
         assertTrue(MeeTune.rustAudioEngine(context));
+        // Fresh installs default to Smart DJ Mix (8s) so DJ Auto-Mix is ready out of the box.
+        assertEquals(MeeTune.MIX_MODE_SMART_DJ, MeeTune.mixMode(context));
+        assertEquals(8, MeeTune.mixWindowSeconds(context));
+        assertTrue(MeeTune.automix(context));
 
         MeeTune.setMixMode(context, MeeTune.MIX_MODE_SMART_DJ);
         assertEquals(MeeTune.MIX_MODE_SMART_DJ, MeeTune.mixMode(context));

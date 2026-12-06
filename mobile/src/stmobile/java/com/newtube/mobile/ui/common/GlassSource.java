@@ -21,6 +21,12 @@ public class GlassSource extends FrameLayout {
 
     @Nullable
     final RenderNode node = HARDWARE ? new RenderNode("MeeTube glass source") : null;
+    private long mGeneration;
+
+    /** Monotonically advances each time this source renders, so glass overlays skip redundant re-recording. */
+    public long generation() {
+        return mGeneration;
+    }
     /**
      * Off, the children draw straight to the window and every glass on this source shows its tint
      * alone. For a SurfaceView child (the player's HDR output, #35): its hole was punched only where
@@ -45,6 +51,7 @@ public class GlassSource extends FrameLayout {
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
+        mGeneration++;
         if (node != null && sampling && !BatterySaver.lite() && canvas.isHardwareAccelerated()) {
             node.setPosition(0, 0, getWidth(), getHeight());
             Canvas recording = node.beginRecording();

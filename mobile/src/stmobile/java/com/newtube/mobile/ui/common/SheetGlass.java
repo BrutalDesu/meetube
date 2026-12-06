@@ -49,7 +49,7 @@ public final class SheetGlass {
     private static final int BLUR_RADIUS = 3;
     private static final float CORNER_DP = 28f;
     /** A live sheet's copies: about the frame rate of most videos. */
-    private static final long LIVE_FRAME_MS = 33;
+    private static final long LIVE_FRAME_MS = 66;
     /**
      * A live copy's GPU blur, in page pixels: as soft as {@link #blur} makes a 1/8 copy (three box
      * passes of radius 3 are a sigma of 3.5 there, 28 on the page; RenderEffect's radius r is a sigma
@@ -506,6 +506,7 @@ public final class SheetGlass {
         private final int[] mLoc = new int[2];
         private int mDrawnX = Integer.MIN_VALUE;
         private int mDrawnY = Integer.MIN_VALUE;
+        private boolean mBlurDirty = true;
         /** A live sheet's page comes unblurred: drawn into this node, which blurs it on the GPU. */
         @Nullable
         private final android.graphics.RenderNode mBlurNode;
@@ -565,6 +566,7 @@ public final class SheetGlass {
             mScaleY = pageH / (float) page.getHeight();
             mShader = new BitmapShader(page, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
             mPage.setShader(mShader);
+            mBlurDirty = true;
             invalidateSelf();
         }
 
@@ -576,29 +578,33 @@ public final class SheetGlass {
                 return;
             }
             mTarget.getLocationOnScreen(mLoc);
+            boolean moved = mLoc[0] != mDrawnX || mLoc[1] != mDrawnY;
             mDrawnX = mLoc[0];
             mDrawnY = mLoc[1];
             mMatrix.setScale(mScaleX, mScaleY);
             mMatrix.postTranslate(mOrigin[0] - mLoc[0], mOrigin[1] - mLoc[1]);
             mShader.setLocalMatrix(mMatrix);
+            float prevW = mRect.width();
+            float prevH = mRect.height();
             fillRect();
             if (mBlurNode != null && canvas.isHardwareAccelerated()) {
-                // The node holds the sheet's box unrounded, so the blur's edges clamp to the page
-                // instead of fading out; the rounding is a clip around the blurred result. It is
-                // 1/SCALE the size, scaled back up: the GPU blurs a copy-sized layer, not the screen.
-                mBlurNode.setPosition(0, 0, (int) Math.ceil(mRect.width() / SCALE),
-                        (int) Math.ceil(mRect.height() / SCALE));
-                mBlurNode.setPivotX(0f);
-                mBlurNode.setPivotY(0f);
-                mBlurNode.setScaleX(SCALE);
-                mBlurNode.setScaleY(SCALE);
-                Canvas recording = mBlurNode.beginRecording();
-                recording.scale(1f / SCALE, 1f / SCALE);
-                recording.translate(-mRect.left, -mRect.top);
-                recording.drawRect(mRect, mPage);
-                mBlurNode.endRecording();
-                mClip.rewind();
-                mClip.addRoundRect(mRect, mCorner, mCorner, android.graphics.Path.Direction.CW);
+                if (mBlurDirty || moved || Math.abs(mRect.width() - prevW) > 0.5f
+                        || Math.abs(mRect.height() - prevH) > 0.5f || !mBlurNode.hasDisplayList()) {
+                    mBlurNode.setPosition(0, 0, (int) Math.ceil(mRect.width() / SCALE),
+                            (int) Math.ceil(mRect.height() / SCALE));
+                    mBlurNode.setPivotX(0f);
+                    mBlurNode.setPivotY(0f);
+                    mBlurNode.setScaleX(SCALE);
+                    mBlurNode.setScaleY(SCALE);
+                    Canvas recording = mBlurNode.beginRecording();
+                    recording.scale(1f / SCALE, 1f / SCALE);
+                    recording.translate(-mRect.left, -mRect.top);
+                    recording.drawRect(mRect, mPage);
+                    mBlurNode.endRecording();
+                    mClip.rewind();
+                    mClip.addRoundRect(mRect, mCorner, mCorner, android.graphics.Path.Direction.CW);
+                    mBlurDirty = false;
+                }
                 int saved = canvas.save();
                 canvas.clipPath(mClip);
                 canvas.translate(mRect.left, mRect.top);

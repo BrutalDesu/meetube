@@ -582,7 +582,7 @@ public class MobilePlaybackActivity extends MobileActivity
             int mode = com.liskovsoft.smartyoutubetv2.common.app.models.playback.QueuePlaybackMode.apply(
                     video, PlayerData.instance(MobilePlaybackActivity.this).getPlaybackMode());
             return mode == PlayerConstants.PLAYBACK_MODE_ALL || mode == PlayerConstants.PLAYBACK_MODE_SHUFFLE
-                    || mode == PlayerConstants.PLAYBACK_MODE_ONE;
+                    || mode == PlayerConstants.PLAYBACK_MODE_LIST || mode == PlayerConstants.PLAYBACK_MODE_ONE;
         }
 
         @Override

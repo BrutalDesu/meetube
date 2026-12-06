@@ -2552,7 +2552,7 @@ public final class MeeTunePlayerSkin {
         mRoot.findViewById(R.id.meetune_player_info).setVisibility(mFocus || mLand || !format ? View.GONE : View.VISIBLE);
         if (mAutoMixBar != null) {
             String badge = mControls.autoMixBadge();
-            mAutoMixBar.setVisibility(!mFocus && !mLand && badge != null && !badge.isEmpty() ? View.VISIBLE : View.GONE);
+            mAutoMixBar.setVisibility(!mFocus && badge != null && !badge.isEmpty() ? View.VISIBLE : View.GONE);
             if (mAutoMixBadge != null && badge != null) {
                 mAutoMixBadge.setText(badge);
             }
@@ -3244,7 +3244,7 @@ public final class MeeTunePlayerSkin {
         }
         if (mAutoMixBar != null) {
             String badge = mControls.autoMixBadge();
-            boolean showMix = !mFocus && !mLand && badge != null && !badge.isEmpty();
+            boolean showMix = !mFocus && badge != null && !badge.isEmpty();
             mAutoMixBar.setVisibility(showMix ? View.VISIBLE : View.GONE);
             if (showMix && mAutoMixBadge != null) {
                 mAutoMixBadge.setText(badge);

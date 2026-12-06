@@ -112,33 +112,11 @@ public class GlassView extends FrameLayout {
             + "    float dispersionIntensity = chromaticAberration"
             + " * ((centeredCoord.x * centeredCoord.y) / (halfSize.x * halfSize.y));\n"
             + "    float2 dispersedCoord = d * grad * dispersionIntensity;\n"
-            + "    half4 color = half4(0.0);\n"
-            + "    half4 red = content.eval(refractedCoord + dispersedCoord);\n"
-            + "    color.r += red.r / 3.5;\n"
-            + "    color.a += red.a / 7.0;\n"
-            + "    half4 orange = content.eval(refractedCoord + dispersedCoord * (2.0 / 3.0));\n"
-            + "    color.r += orange.r / 3.5;\n"
-            + "    color.g += orange.g / 7.0;\n"
-            + "    color.a += orange.a / 7.0;\n"
-            + "    half4 yellow = content.eval(refractedCoord + dispersedCoord * (1.0 / 3.0));\n"
-            + "    color.r += yellow.r / 3.5;\n"
-            + "    color.g += yellow.g / 3.5;\n"
-            + "    color.a += yellow.a / 7.0;\n"
-            + "    half4 green = content.eval(refractedCoord);\n"
-            + "    color.g += green.g / 3.5;\n"
-            + "    color.a += green.a / 7.0;\n"
-            + "    half4 cyan = content.eval(refractedCoord - dispersedCoord * (1.0 / 3.0));\n"
-            + "    color.g += cyan.g / 3.5;\n"
-            + "    color.b += cyan.b / 3.0;\n"
-            + "    color.a += cyan.a / 7.0;\n"
-            + "    half4 blue = content.eval(refractedCoord - dispersedCoord * (2.0 / 3.0));\n"
-            + "    color.b += blue.b / 3.0;\n"
-            + "    color.a += blue.a / 7.0;\n"
-            + "    half4 purple = content.eval(refractedCoord - dispersedCoord);\n"
-            + "    color.r += purple.r / 7.0;\n"
-            + "    color.b += purple.b / 3.0;\n"
-            + "    color.a += purple.a / 7.0;\n"
-            + "    return color;\n"
+            + "    half4 rSample = content.eval(refractedCoord + dispersedCoord);\n"
+            + "    half4 gSample = content.eval(refractedCoord);\n"
+            + "    half4 bSample = content.eval(refractedCoord - dispersedCoord);\n"
+            + "    half a = (rSample.a + gSample.a + bSample.a) / 3.0;\n"
+            + "    return half4(rSample.r, gSample.g, bSample.b, a);\n"
             + "}\n";
 
     private static final String HIGHLIGHT_AGSL =
@@ -181,6 +159,7 @@ public class GlassView extends FrameLayout {
     private final int[] mSourceLoc = new int[2];
     private int mRecordedX = Integer.MIN_VALUE;
     private int mRecordedY = Integer.MIN_VALUE;
+    private long mRecordedSourceGen = -1;
     private int mEffectW;
     private int mEffectH;
     private int mReachTop;
@@ -201,8 +180,10 @@ public class GlassView extends FrameLayout {
     @Nullable private Object mHighlight;
 
     private final ViewTreeObserver.OnPreDrawListener mTrackPosition = () -> {
-        if (mSource != null && hasMoved()) {
-            invalidate(); // re-record at the new offset
+        if (mSource != null && isShown() && mGlassShown && getAlpha() > 0.01f
+                && mSource.sampling && !BatterySaver.lite()
+                && (mSource.generation() != mRecordedSourceGen || hasMoved())) {
+            invalidate(); // re-record only when visible and moved or source changed
         }
         return true;
     };
@@ -213,7 +194,8 @@ public class GlassView extends FrameLayout {
      * a smear trailing the page). Any scroll in the window re-records it.
      */
     private final ViewTreeObserver.OnScrollChangedListener mTrackScroll = () -> {
-        if (mSource != null) {
+        if (mSource != null && isShown() && mGlassShown && getAlpha() > 0.01f
+                && mSource.sampling && !BatterySaver.lite()) {
             invalidate();
         }
     };
@@ -496,27 +478,34 @@ public class GlassView extends FrameLayout {
     @RequiresApi(api = Build.VERSION_CODES.S)
     private void drawBackdrop(Canvas canvas) {
         RenderNode node = mNode;
-        hasMoved();
+        boolean dirty = hasMoved()
+                || mSource.generation() != mRecordedSourceGen
+                || getWidth() != mEffectW
+                || getHeight() != mEffectH
+                || !node.hasDisplayList();
         mRecordedX = mLoc[0] - mSourceLoc[0];
         mRecordedY = mLoc[1] - mSourceLoc[1];
         int w = getWidth();
         int h = getHeight();
-        node.setPosition(0, -mReachTop, w, h + mReachBottom);
-        if (w != mEffectW || h != mEffectH) {
-            mEffectW = w;
-            mEffectH = h;
-            node.setRenderEffect(effect(w, h));
+        if (dirty) {
+            mRecordedSourceGen = mSource.generation();
+            node.setPosition(0, -mReachTop, w, h + mReachBottom);
+            if (w != mEffectW || h != mEffectH) {
+                mEffectW = w;
+                mEffectH = h;
+                node.setRenderEffect(effect(w, h));
+            }
+            Canvas recording = node.beginRecording();
+            recording.translate(-mRecordedX, -mRecordedY + mReachTop);
+            // The source's own (opaque) background first: its node holds only the children, and text
+            // on a bare background would blur to near-transparent and let the sharp page show through.
+            android.graphics.drawable.Drawable ground = mSource.getBackground();
+            if (ground != null) {
+                ground.draw(recording);
+            }
+            recording.drawRenderNode(mSource.node);
+            node.endRecording();
         }
-        Canvas recording = node.beginRecording();
-        recording.translate(-mRecordedX, -mRecordedY + mReachTop);
-        // The source's own (opaque) background first: its node holds only the children, and text
-        // on a bare background would blur to near-transparent and let the sharp page show through.
-        android.graphics.drawable.Drawable ground = mSource.getBackground();
-        if (ground != null) {
-            ground.draw(recording);
-        }
-        recording.drawRenderNode(mSource.node);
-        node.endRecording();
         canvas.drawRenderNode(node);
     }
 

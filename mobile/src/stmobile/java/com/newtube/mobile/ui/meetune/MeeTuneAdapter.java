@@ -123,7 +123,16 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                     int at = parent.getChildAdapterPosition(child);
                     if (at == RecyclerView.NO_POSITION || at + 1 >= mRows.size()
                             || mRows.get(at).type != SONG || mRows.get(at + 1).type != SONG) continue;
-                    View text = (View) child.findViewById(R.id.meetune_subtitle).getParent();
+                    Object tag = child.getTag(R.id.meetune_subtitle);
+                    View text;
+                    if (tag instanceof View) {
+                        text = (View) tag;
+                    } else {
+                        View sub = child.findViewById(R.id.meetune_subtitle);
+                        text = sub != null && sub.getParent() instanceof View ? (View) sub.getParent() : null;
+                        if (text != null) child.setTag(R.id.meetune_subtitle, text);
+                    }
+                    if (text == null) continue;
                     float y = child.getBottom() + child.getTranslationY();
                     canvas.drawLine(child.getLeft() + text.getLeft(), y, child.getRight() - end, y, paint);
                 }
@@ -336,6 +345,7 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                         ViewGroup.LayoutParams.WRAP_CONTENT));
                 list.setLayoutManager(shelfLayout(parent.getContext()));
                 list.setRecycledViewPool(mShelfPool);
+                list.setItemViewCacheSize(8);
                 list.setClipToPadding(false);
                 int pad = dp(parent.getContext(), 20);
                 list.setPadding(pad, 0, pad, 0);
@@ -443,8 +453,19 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                 boolean dial = row.shelf.dial && MeeTune.speedDial(view.getContext());
                 CoverGlow.attach(list);
                 list.swapAdapter(new Carousel(row, dial), true); // its cards go back to the pool, not away
-                list.setOnFlingListener(null);
-                if (row.style == COLUMNS || dial) new PagerSnapHelper().attachToRecyclerView(list);
+                boolean needSnap = row.style == COLUMNS || dial;
+                boolean hasSnap = list.getOnFlingListener() != null;
+                if (needSnap != hasSnap) {
+                    list.setOnFlingListener(null);
+                    if (needSnap) {
+                        PagerSnapHelper helper = (PagerSnapHelper) list.getTag(R.id.meetune_shelf_title);
+                        if (helper == null) {
+                            helper = new PagerSnapHelper();
+                            list.setTag(R.id.meetune_shelf_title, helper);
+                        }
+                        helper.attachToRecyclerView(list);
+                    }
+                }
         }
     }
 

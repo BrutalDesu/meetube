@@ -1522,14 +1522,20 @@ public final class MeeTune {
     public static final int MIX_MODE_SMART_DJ = 2;
 
     public static int mixMode(Context context) {
-        int stored = prefs(context).getInt("mix_mode", -1);
+        android.content.SharedPreferences p = prefs(context);
+        int stored = p.getInt("mix_mode", -1);
         if (stored >= MIX_MODE_GAPLESS && stored <= MIX_MODE_SMART_DJ) {
             return stored;
         }
-        if (automix(context)) {
-            return MIX_MODE_SMART_DJ;
+        if (p.contains("automix")) {
+            return p.getBoolean("automix", false)
+                    ? MIX_MODE_SMART_DJ
+                    : (crossfadeSeconds(context) > 0 ? MIX_MODE_SMOOTH : MIX_MODE_GAPLESS);
         }
-        return crossfadeSeconds(context) > 0 ? MIX_MODE_SMOOTH : MIX_MODE_GAPLESS;
+        if (p.contains("crossfade_s")) {
+            return crossfadeSeconds(context) > 0 ? MIX_MODE_SMOOTH : MIX_MODE_GAPLESS;
+        }
+        return MIX_MODE_SMART_DJ;
     }
 
     public static void setMixMode(Context context, int mode) {
@@ -1550,7 +1556,18 @@ public final class MeeTune {
     }
 
     public static int crossfadeSeconds(Context context) {
-        int v = prefs(context).getInt("crossfade_s", 0);
+        android.content.SharedPreferences p = prefs(context);
+        if (!p.contains("crossfade_s")) {
+            int mode = p.getInt("mix_mode", -1);
+            if (mode == MIX_MODE_GAPLESS) {
+                return 0;
+            }
+            if (p.contains("automix") && !p.getBoolean("automix", false) && mode == -1) {
+                return 0;
+            }
+            return 8;
+        }
+        int v = p.getInt("crossfade_s", 0);
         if (v == 0) return 0;
         return Math.max(4, Math.min(16, v));
     }
@@ -1568,7 +1585,15 @@ public final class MeeTune {
 
     /** Automix (Beta): crossfades on the beat, the next song's tempo matched to the playing one's. */
     public static boolean automix(Context context) {
-        return prefs(context).getBoolean("automix", false);
+        android.content.SharedPreferences p = prefs(context);
+        int mode = p.getInt("mix_mode", -1);
+        if (mode >= MIX_MODE_GAPLESS && mode <= MIX_MODE_SMART_DJ) {
+            return mode == MIX_MODE_SMART_DJ;
+        }
+        if (p.contains("automix")) {
+            return p.getBoolean("automix", false);
+        }
+        return !p.contains("crossfade_s");
     }
 
     static void setAutomix(Context context, boolean on) {

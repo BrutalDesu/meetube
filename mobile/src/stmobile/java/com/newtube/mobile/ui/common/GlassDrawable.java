@@ -57,10 +57,14 @@ public final class GlassDrawable extends Drawable {
     private final Paint mNoise = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mRim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mShape = new RectF();
+    private final Outline mOutline = new Outline();
     private final int[] mLoc = new int[2];
     private final int[] mSourceLoc = new int[2];
     private int mRecordedX = Integer.MIN_VALUE;
     private int mRecordedY = Integer.MIN_VALUE;
+    private long mRecordedSourceGen = -1;
+    private int mRecordedW = -1;
+    private int mRecordedH = -1;
     @Nullable
     private final RenderNode mNode;
     private boolean mPaused;
@@ -232,7 +236,9 @@ public final class GlassDrawable extends Drawable {
             // re-sample when the button moves over the video (a rotation re-centres the transport)
             // ...and when the source starts or stops sampling (HDR output)
             host.getViewTreeObserver().addOnPreDrawListener(() -> {
-                if (host.isShown() && (mSampled != mSource.sampling || moved())) {
+                if (!mPaused && host.isShown() && host.getAlpha() > 0.01f && mSource.isShown()
+                        && (mSampled != mSource.sampling || (mSource.sampling && !BatterySaver.lite()
+                        && (mSource.generation() != mRecordedSourceGen || moved())))) {
                     invalidateSelf();
                 }
                 return true;
@@ -269,25 +275,33 @@ public final class GlassDrawable extends Drawable {
         mTint.setColor(live || mSource == null || mPaused || !mSampled
                 ? (mTintColor != 0 ? mTintColor : mPage ? PAGE_TINT : TINT) : FALLBACK_TINT);
         if (live) {
-            moved();
+            boolean dirty = moved()
+                    || mSource.generation() != mRecordedSourceGen
+                    || Math.round(mShape.width()) != mRecordedW
+                    || Math.round(mShape.height()) != mRecordedH
+                    || !mNode.hasDisplayList();
             mRecordedX = mLoc[0] - mSourceLoc[0];
             mRecordedY = mLoc[1] - mSourceLoc[1];
             int w = Math.round(mShape.width());
             int h = Math.round(mShape.height());
-            mNode.setPosition(0, 0, w, h);
-            Outline outline = new Outline();
-            outline.setRoundRect(0, 0, w, h, r);
-            mNode.setOutline(outline);
-            Canvas recording = mNode.beginRecording();
-            recording.translate(-mRecordedX, -mRecordedY);
-            // MEETUBE(issue #250): the source's own ground first, as GlassView does: text on a bare
-            // background blurs to near-transparent and the sharp page showed through the pill.
-            Drawable ground = mSource.getBackground();
-            if (ground != null) {
-                ground.draw(recording);
+            if (dirty) {
+                mRecordedSourceGen = mSource.generation();
+                mRecordedW = w;
+                mRecordedH = h;
+                mNode.setPosition(0, 0, w, h);
+                mOutline.setRoundRect(0, 0, w, h, r);
+                mNode.setOutline(mOutline);
+                Canvas recording = mNode.beginRecording();
+                recording.translate(-mRecordedX, -mRecordedY);
+                // MEETUBE(issue #250): the source's own ground first, as GlassView does: text on a bare
+                // background blurs to near-transparent and the sharp page showed through the pill.
+                Drawable ground = mSource.getBackground();
+                if (ground != null) {
+                    ground.draw(recording);
+                }
+                recording.drawRenderNode(mSource.node);
+                mNode.endRecording();
             }
-            recording.drawRenderNode(mSource.node);
-            mNode.endRecording();
             int save = canvas.save();
             canvas.translate(mShape.left, mShape.top);
             canvas.drawRenderNode(mNode);

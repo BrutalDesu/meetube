@@ -31,6 +31,7 @@ import java.util.WeakHashMap;
  */
 final class CoverGlow extends RecyclerView.ItemDecoration {
     private static final Map<Drawable, Integer> ACCENTS = new WeakHashMap<>();
+    private static final Object NO_ART = new Object();
     private final Paint mPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Rect mRect = new Rect();
     private final RectF mGlow = new RectF();
@@ -70,13 +71,19 @@ final class CoverGlow extends RecyclerView.ItemDecoration {
     private void draw(Canvas canvas, RecyclerView list, View view) {
         if (view.getVisibility() != View.VISIBLE || view.getAlpha() < 0.05f) return;
         if (view instanceof RecyclerView) return; // a shelf inside the list glows its own covers
-        if (view.getId() == R.id.meetune_art && view instanceof ImageView) {
-            glow(canvas, list, (ImageView) view);
+        Object cached = view.getTag(R.id.meetune_art);
+        if (cached == NO_ART) return;
+        if (cached instanceof ImageView) {
+            glow(canvas, list, (ImageView) cached);
             return;
         }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) draw(canvas, list, group.getChildAt(i));
+        ImageView found = view.getId() == R.id.meetune_art && view instanceof ImageView
+                ? (ImageView) view : view.findViewById(R.id.meetune_art);
+        if (found != null) {
+            view.setTag(R.id.meetune_art, found);
+            glow(canvas, list, found);
+        } else {
+            view.setTag(R.id.meetune_art, NO_ART);
         }
     }
 

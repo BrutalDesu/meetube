@@ -45,7 +45,8 @@ import okhttp3.ResponseBody;
  */
 public final class RustAudioEngine {
     private static final String TAG = "RustAudioEngine";
-    private static final long POLL_INTERVAL_MS = 100L;
+    private static final long ACTIVE_POLL_MS = 100L;
+    private static final long IDLE_POLL_MS = 250L;
 
     public static final int MIX_MODE_GAPLESS = 0;
     public static final int MIX_MODE_SMOOTH_CROSSFADE = 1;
@@ -139,6 +140,7 @@ public final class RustAudioEngine {
     private boolean mInitialized;
     private volatile boolean mDirectActive;
     private volatile boolean mFeederActive;
+    private volatile int mFeederDeckMask;
     private volatile boolean mDirectPreparedNotified;
     private volatile boolean mDirectPlaying;
     private volatile int mActiveDeck = 0;
@@ -166,7 +168,8 @@ public final class RustAudioEngine {
             }
             pollInternal();
             if (mPolling) {
-                mMain.postDelayed(this, POLL_INTERVAL_MS);
+                long interval = MeeTuneEq.isSpectrumActive() ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+                mMain.postDelayed(this, interval);
             }
         }
     };
@@ -248,7 +251,25 @@ public final class RustAudioEngine {
         return 1 - (mActiveDeck & 1);
     }
 
+    public void setFeederDeckActive(int deck, boolean active) {
+        int bit = 1 << (deck & 1);
+        if (active) {
+            mFeederDeckMask |= bit;
+        } else {
+            mFeederDeckMask &= ~bit;
+        }
+        boolean any = mFeederDeckMask != 0;
+        mFeederActive = any;
+        if (any) {
+            ensurePolling(true);
+        } else if (!mDirectActive) {
+            ensurePolling(false);
+            AudioPathMonitor.clearRustEngineStatus();
+        }
+    }
+
     public void setFeederActive(boolean active) {
+        mFeederDeckMask = active ? (1 << (mActiveDeck & 1)) : 0;
         mFeederActive = active;
         if (active) {
             ensurePolling(true);
@@ -504,10 +525,11 @@ public final class RustAudioEngine {
         long h = ensureHandle(mAppContext);
         if (h == 0) return;
         cancelPipeFuture(deck);
+        mFeederDeckMask |= (1 << (deck & 1));
+        mFeederActive = true;
         if (autoPlay) {
             mActiveDeck = deck & 1;
             mDirectActive = false;
-            mFeederActive = true;
         }
         MeetubeNative.nativeEngineOpenPcmFeeder(h, deck & 1, sampleRate, channels, Math.max(0L, durationMs), autoPlay);
         if (mAppContext != null) {

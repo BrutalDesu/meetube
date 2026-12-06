@@ -107,7 +107,18 @@ public class Media3PlayerController implements Player.Listener {
                 mEventListener.onPause();
             }
         }
+
+        @Override
+        public void onPlayerError(androidx.media3.common.PlaybackException error) {
+            if (mAdoptedDashPlayer == null) return;
+            mEventListener.onEngineError(ExoPlaybackException.TYPE_SOURCE, -1, error);
+        }
     };
+
+    @Nullable
+    private ExoPlayer activeExoPlayer() {
+        return mAdoptedDashPlayer != null ? mAdoptedDashPlayer : mPlayer;
+    }
     private final com.newtube.mobile.dsp.RustAudioEngine.DirectListener mRustDirectListener =
             new com.newtube.mobile.dsp.RustAudioEngine.DirectListener() {
                 @Override
@@ -476,9 +487,7 @@ public class Media3PlayerController implements Player.Listener {
      * matched at open time. Failures leave no entry - the real open just builds normally.
      */
     public void prebuildNextSource(MediaItemFormatInfo formatInfo, boolean preloadMedia) {
-        // Prebuilding a DASH source is wasted only when SABR is going to displace it anyway.
-        if (SabrSourcePreference.isPreferred(mContext)) return;
-        if (formatInfo == null || formatInfo.getVideoId() == null || formatInfo.isLive()) {
+        if (formatInfo == null || formatInfo.getVideoId() == null || formatInfo.isLive() || formatInfo.isUnplayable()) {
             return;
         }
 
@@ -497,7 +506,7 @@ public class Media3PlayerController implements Player.Listener {
             }
             MediaSource mediaSource;
             try {
-                mediaSource = mMediaSourceFactory.fromDashFormatInfo(playbackInfo);
+                mediaSource = buildPlayableSource(formatInfo, playbackInfo);
             } catch (Throwable e) { // never kill the build thread
                 Log.e(TAG, "prebuildNextSource: build failed: " + e);
                 mediaSource = null;
@@ -507,15 +516,8 @@ public class Media3PlayerController implements Player.Listener {
                 final MediaSource result = mediaSource;
                 mOpenGeneration.publishIfCurrent(generation, "prebuild-publish",
                         () -> mSourceStash.offerIfAbsent(stashKey, result));
-                // Manager/player interactions belong to main. Recorded live/OTF keeps only the
-                // existing XML prebuild; its normalized manifest must not start speculative loads.
-                // MEETUBE(shorts): media itself only for a swiped-to short (or with the debug prop);
-                // ordinary autoplay keeps NewTube's source-only stash.
                 if ((preloadMedia || Media3PlayerInitializer.preloadEveryNextMedia())
                         && !formatInfo.isLiveContent() && !formatInfo.isUnplayable()) {
-                    // NEWTUBE(readiness): an answer that announced pre-roll ads may have its media
-                    // held back until its ready time; the sample preload starts then, rather than
-                    // spending its load deadline asleep in the gate.
                     long untilReadyMs = ReadinessGate.untilReadyMs(formatInfo);
                     if (untilReadyMs > 0) {
                         NetPath.log("next-preload defer video=" + videoId + " ms=" + untilReadyMs
@@ -534,20 +536,47 @@ public class Media3PlayerController implements Player.Listener {
         }));
     }
 
+    @Nullable
+    private MediaSource buildPlayableSource(MediaItemFormatInfo rawInfo, @Nullable PlaybackAudioFormats playbackInfo) {
+        if (rawInfo == null || rawInfo.isUnplayable() || rawInfo.isLive()) {
+            return null;
+        }
+        PlaybackAudioFormats info = playbackInfo != null ? playbackInfo : mMediaSourceFactory.playbackFormats(rawInfo);
+        boolean sabrAllowed = SabrSourcePreference.isEnabled(mContext)
+                && SabrFormatAdapter.eligible(rawInfo)
+                && !java.util.Objects.equals(rawInfo.getVideoId(), mSabrDeclinedVideoId);
+        if (sabrAllowed && SabrSourcePreference.isPreferred(mContext)) {
+            return mMediaSourceFactory.fromSabrFormatInfo(info);
+        }
+        if (info.containsDashFormats()) {
+            return mMediaSourceFactory.fromDashFormatInfo(info);
+        }
+        if (sabrAllowed && rawInfo.containsSabrFormats()) {
+            return mMediaSourceFactory.fromSabrFormatInfo(info);
+        }
+        if (rawInfo.containsHlsUrl() && rawInfo.getHlsManifestUrl() != null) {
+            return mMediaSourceFactory.fromHlsPlaylist(rawInfo.getHlsManifestUrl(), ReadinessGate.forAnswer(rawInfo));
+        }
+        if (rawInfo.containsUrlFormats()) {
+            return mMediaSourceFactory.fromUrlList(rawInfo.createUrlList(), ReadinessGate.forAnswer(rawInfo));
+        }
+        return null;
+    }
+
     /**
-     * MEETUBE(shorts peek): a fresh DASH source for {@code formatInfo}, built on the prebuild
-     * executor like {@link #prebuildNextSource}, handed to {@code onMain} on main (null when SABR
-     * would play it instead, or the build failed). Not stashed: the caller owns it.
+     * MEETUBE(shorts peek / standby): a fresh playable MediaSource for {@code formatInfo} (DASH, SABR,
+     * HLS, or progressive URL), built on the prebuild executor and handed to {@code onMain} on main.
+     * Not stashed: the caller owns it.
      */
     public void buildSourceAsync(MediaItemFormatInfo formatInfo, java.util.function.Consumer<MediaSource> onMain) {
-        if (SabrSourcePreference.isPreferred(mContext) || formatInfo.isLive()) {
+        if (formatInfo == null || formatInfo.isLive() || formatInfo.isUnplayable()) {
             onMain.accept(null);
             return;
         }
         SOURCE_BUILD_EXECUTOR.execute(() -> {
             MediaSource source;
             try {
-                source = mMediaSourceFactory.fromDashFormatInfo(formatInfo);
+                source = buildPlayableSource(formatInfo, null);
             } catch (Throwable e) { // never kill the build thread
                 Log.e(TAG, "buildSourceAsync: build failed: " + e);
                 source = null;
@@ -1307,7 +1336,10 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public boolean isLoading() {
-        return mAdoptedDashPlayer == null && !mRustDirectActive && mPlayer != null && mPlayer.isLoading();
+        if (mAdoptedDashPlayer != null) {
+            return mAdoptedDashPlayer.isLoading();
+        }
+        return !mRustDirectActive && mPlayer != null && mPlayer.isLoading();
     }
 
     public boolean containsMedia() {
@@ -1782,7 +1814,8 @@ public class Media3PlayerController implements Player.Listener {
         if (mHoldBase != null) {
             return mHoldBase.speed;
         }
-        return mPlayer != null ? mPlayer.getPlaybackParameters().speed / mTempoTrim : -1;
+        ExoPlayer active = activeExoPlayer();
+        return active != null ? active.getPlaybackParameters().speed / mTempoTrim : -1;
     }
 
     /**
@@ -1791,7 +1824,8 @@ public class Media3PlayerController implements Player.Listener {
      * chosen speed); 1 ends it.
      */
     public void setTempoTrim(float trim) {
-        if (mPlayer == null || trim <= 0) {
+        ExoPlayer active = activeExoPlayer();
+        if (active == null || trim <= 0) {
             return;
         }
         if (mHoldBase != null) { // mid-hold: the hold ends on the trimmed speed
@@ -1799,10 +1833,10 @@ public class Media3PlayerController implements Player.Listener {
             mTempoTrim = trim;
             return;
         }
-        PlaybackParameters now = mPlayer.getPlaybackParameters();
+        PlaybackParameters now = active.getPlaybackParameters();
         float speed = now.speed / mTempoTrim * trim;
         mTempoTrim = trim;
-        mPlayer.setPlaybackParameters(new PlaybackParameters(speed, now.pitch));
+        active.setPlaybackParameters(new PlaybackParameters(speed, now.pitch));
     }
 
     /**
@@ -1811,7 +1845,8 @@ public class Media3PlayerController implements Player.Listener {
      * what is saved or shown as the speed.
      */
     public float getEffectiveSpeed() {
-        return mPlayer != null ? mPlayer.getPlaybackParameters().speed : -1;
+        ExoPlayer active = activeExoPlayer();
+        return active != null ? active.getPlaybackParameters().speed : -1;
     }
 
     public void setSpeed(float speed) {
@@ -1823,11 +1858,12 @@ public class Media3PlayerController implements Player.Listener {
      * video) keeps the video speed while a MeeTune song plays at its own (issue #265).
      */
     public void setSpeed(float speed, boolean remember) {
-        if (mPlayer != null && speed > 0) {
+        ExoPlayer active = activeExoPlayer();
+        if (active != null && speed > 0) {
             if (mHoldBase != null) {
                 mHoldBase = withSpeed(mHoldBase, speed); // chosen mid-hold: the hold ends on it
             } else {
-                mPlayer.setPlaybackParameters(withSpeed(mPlayer.getPlaybackParameters(), speed * mTempoTrim));
+                active.setPlaybackParameters(withSpeed(active.getPlaybackParameters(), speed * mTempoTrim));
             }
 
             if (remember) {
@@ -1843,13 +1879,14 @@ public class Media3PlayerController implements Player.Listener {
      * {@link #getSpeed()} keeps answering the chosen speed for anything saved meanwhile.
      */
     public void beginHoldSpeed(float speed) {
-        if (mPlayer == null || speed <= 0) {
+        ExoPlayer active = activeExoPlayer();
+        if (active == null || speed <= 0) {
             return;
         }
         if (mHoldBase == null) {
-            mHoldBase = mPlayer.getPlaybackParameters();
+            mHoldBase = active.getPlaybackParameters();
         }
-        mPlayer.setPlaybackParameters(withSpeed(mHoldBase, speed));
+        active.setPlaybackParameters(withSpeed(mHoldBase, speed));
     }
 
     /** Back to the chosen speed and pitch after {@link #beginHoldSpeed}. */
@@ -1859,8 +1896,9 @@ public class Media3PlayerController implements Player.Listener {
         }
         PlaybackParameters base = mHoldBase;
         mHoldBase = null;
-        if (mPlayer != null) {
-            mPlayer.setPlaybackParameters(base);
+        ExoPlayer active = activeExoPlayer();
+        if (active != null) {
+            active.setPlaybackParameters(base);
         }
     }
 
@@ -1878,15 +1916,17 @@ public class Media3PlayerController implements Player.Listener {
         if (mHoldBase != null) {
             return mHoldBase.pitch;
         }
-        return mPlayer != null ? mPlayer.getPlaybackParameters().pitch : -1;
+        ExoPlayer active = activeExoPlayer();
+        return active != null ? active.getPlaybackParameters().pitch : -1;
     }
 
     public void setPitch(float pitch) {
-        if (mPlayer != null && pitch > 0) {
+        ExoPlayer active = activeExoPlayer();
+        if (active != null && pitch > 0) {
             if (mHoldBase != null) {
                 mHoldBase = new PlaybackParameters(mHoldBase.speed, pitch); // the hold ends on it
             } else {
-                mPlayer.setPlaybackParameters(new PlaybackParameters(mPlayer.getPlaybackParameters().speed, pitch));
+                active.setPlaybackParameters(new PlaybackParameters(active.getPlaybackParameters().speed, pitch));
             }
         }
     }
@@ -1895,9 +1935,10 @@ public class Media3PlayerController implements Player.Listener {
         if (volume >= 0 && !Float.isInfinite(volume)) {
             mUserVolume = volume;
             com.newtube.mobile.dsp.RustAudioEngine.get().syncVolumeBalance(mContext);
-            if (mPlayer != null) {
+            ExoPlayer active = activeExoPlayer();
+            if (active != null) {
                 // MEETUBE(issue #177): media3 stays at <= 1; the session effect supplies the boost.
-                mPlayer.setVolume(Math.min(volume, 1f) * mLoudnessGain * mFadeGain);
+                active.setVolume(Math.min(volume, 1f) * mLoudnessGain * mFadeGain);
                 if (mAudioEffects != null) {
                     mAudioEffects.setVolume(volume);
                 }
@@ -1922,19 +1963,20 @@ public class Media3PlayerController implements Player.Listener {
 
     private void applyFadeGain(float gain) {
         mFadeGain = Math.max(0f, Math.min(1f, gain));
-        if (mPlayer != null) {
-            mPlayer.setVolume(Math.min(mUserVolume, 1f) * mLoudnessGain * mFadeGain);
+        ExoPlayer active = activeExoPlayer();
+        if (active != null) {
+            active.setVolume(Math.min(mUserVolume, 1f) * mLoudnessGain * mFadeGain);
         }
     }
 
-    /** MEETUNE(crossfade): the player itself, for the position and speed a crossfade follows. */
+    /** MEETUNE(crossfade): the active player itself, for position, duration and speed tracking. */
     @Nullable
     public ExoPlayer getExoPlayer() {
-        return mPlayer;
+        return activeExoPlayer();
     }
 
     public float getVolume() {
-        return mPlayer != null ? mUserVolume : 1;
+        return activeExoPlayer() != null ? mUserVolume : 1;
     }
 
     /**

@@ -1214,10 +1214,13 @@ public class VideoLoaderController extends BasePlayerController {
                     return;
                 }
                 PlaybackView player = getPlayer();
-                if (player != null && formatInfo != null && wouldOpenPlainDash(formatInfo)) {
-                    // MEETUNE: a MeeTune song (sOwnHistory) also loads the next song's opening, so it starts at once.
-                    player.prebuildNextSource(formatInfo, shortsSwipe || (VideoStateController.sOwnHistory != null
-                            && VideoStateController.sOwnHistory.test(currentVideo)));
+                boolean meeTuneSong = VideoStateController.sOwnHistory != null
+                        && VideoStateController.sOwnHistory.test(currentVideo);
+                if (player != null && formatInfo != null && (wouldOpenPlainDash(formatInfo)
+                        || (meeTuneSong && !formatInfo.isUnplayable() && !formatInfo.isLive()))) {
+                    // MEETUNE: a MeeTune song (sOwnHistory) also loads the next song's opening (DASH, SABR, HLS or URL),
+                    // so DJ Auto-Mix can analyze & pre-buffer it ahead of playback end.
+                    player.prebuildNextSource(formatInfo, shortsSwipe || meeTuneSong);
                 }
                 if (currentVideo.belongsToShorts()) {
                     prefetchShortAfterNext();

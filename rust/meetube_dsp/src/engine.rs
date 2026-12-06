@@ -173,6 +173,11 @@ impl DeckSlot {
         false
     }
 
+    fn has_symphonia_decoder(&self) -> bool {
+        let g = self.decoder_ctrl.lock().unwrap_or_else(|e| e.into_inner());
+        g.is_some()
+    }
+
     fn beat_info(&self) -> DeckBeatInfo {
         let dur = self.meta.duration_ms.load(Ordering::Acquire);
         let sil_start = self.meta.silence_start_ms.load(Ordering::Acquire);
@@ -957,7 +962,12 @@ impl DualDeckEngine {
         } else {
             plan.in_cue_ms
         };
-        if target_cue > 150 && self.core.decks[in_idx].ring.position_ms() < target_cue {
+        // Only Symphonia-decoded decks support in-Rust seeking. Calling seek_deck on a Media3
+        // PCM feeder deck would invoke flush_pcm_feeder() and discard its pre-buffered standby PCM.
+        if target_cue > 150
+            && self.core.decks[in_idx].ring.position_ms() < target_cue
+            && self.core.decks[in_idx].has_symphonia_decoder()
+        {
             self.seek_deck(in_idx, target_cue);
         }
 
