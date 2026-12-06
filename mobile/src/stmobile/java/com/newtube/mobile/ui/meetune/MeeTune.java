@@ -81,7 +81,7 @@ public final class MeeTune {
                 (context, video) -> isMusic(video) ? volume(context) : null; // issue #272
         // Automix analyzes the next song's opening before the blend: fetch it a minute ahead, not 20 s.
         com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.VideoLoaderController.sPrefetchLeadMs =
-                (context, video) -> context != null && isMusic(video) && automix(context) ? 60_000 : 0;
+                (context, video) -> context != null && isMusic(video) && mixMode(context) != 0 ? 60_000 : 0;
         com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.SuggestionsController.sMusicNext = (playing, usual) -> {
             if (!isMusic(playing)) return usual; // a MeeTube video: nothing changes
             Context app = MeeTune.sApp;
@@ -1517,12 +1517,53 @@ public final class MeeTune {
         prefs(context).edit().putFloat("volume", Math.max(0.1f, Math.min(2f, volume))).apply();
     }
 
-    public static int crossfadeSeconds(Context context) {
-        return Math.max(0, Math.min(12, prefs(context).getInt("crossfade_s", 0)));
+    public static final int MIX_MODE_GAPLESS = 0;
+    public static final int MIX_MODE_SMOOTH = 1;
+    public static final int MIX_MODE_SMART_DJ = 2;
+
+    public static int mixMode(Context context) {
+        int stored = prefs(context).getInt("mix_mode", -1);
+        if (stored >= MIX_MODE_GAPLESS && stored <= MIX_MODE_SMART_DJ) {
+            return stored;
+        }
+        if (automix(context)) {
+            return MIX_MODE_SMART_DJ;
+        }
+        return crossfadeSeconds(context) > 0 ? MIX_MODE_SMOOTH : MIX_MODE_GAPLESS;
     }
 
-    static void setCrossfadeSeconds(Context context, int seconds) {
-        prefs(context).edit().putInt("crossfade_s", Math.max(0, Math.min(12, seconds))).apply();
+    public static void setMixMode(Context context, int mode) {
+        int clamped = Math.max(MIX_MODE_GAPLESS, Math.min(MIX_MODE_SMART_DJ, mode));
+        prefs(context).edit().putInt("mix_mode", clamped).apply();
+        setAutomix(context, clamped == MIX_MODE_SMART_DJ);
+        if (clamped == MIX_MODE_GAPLESS) {
+            setCrossfadeSeconds(context, 0);
+        } else if (crossfadeSeconds(context) < 4) {
+            setCrossfadeSeconds(context, 8);
+        }
+        com.newtube.mobile.dsp.RustAudioEngine.get().setMixConfig(clamped, mixWindowSeconds(context) * 1000L);
+    }
+
+    public static int mixWindowSeconds(Context context) {
+        int s = crossfadeSeconds(context);
+        return s >= 4 ? s : 8;
+    }
+
+    public static int crossfadeSeconds(Context context) {
+        int v = prefs(context).getInt("crossfade_s", 0);
+        if (v == 0) return 0;
+        return Math.max(4, Math.min(16, v));
+    }
+
+    public static void setCrossfadeSeconds(Context context, int seconds) {
+        int val = seconds <= 0 ? 0 : Math.max(4, Math.min(16, seconds));
+        prefs(context).edit().putInt("crossfade_s", val).apply();
+        if (val > 0 && mixMode(context) == MIX_MODE_GAPLESS) {
+            prefs(context).edit().putInt("mix_mode", MIX_MODE_SMOOTH).apply();
+        } else if (val == 0 && !automix(context)) {
+            prefs(context).edit().putInt("mix_mode", MIX_MODE_GAPLESS).apply();
+        }
+        com.newtube.mobile.dsp.RustAudioEngine.get().setMixConfig(mixMode(context), mixWindowSeconds(context) * 1000L);
     }
 
     /** Automix (Beta): crossfades on the beat, the next song's tempo matched to the playing one's. */
@@ -1532,6 +1573,12 @@ public final class MeeTune {
 
     static void setAutomix(Context context, boolean on) {
         prefs(context).edit().putBoolean("automix", on).apply();
+        if (on) {
+            prefs(context).edit().putInt("mix_mode", MIX_MODE_SMART_DJ).apply();
+        } else if (prefs(context).getInt("mix_mode", -1) == MIX_MODE_SMART_DJ) {
+            prefs(context).edit().putInt("mix_mode",
+                    crossfadeSeconds(context) > 0 ? MIX_MODE_SMOOTH : MIX_MODE_GAPLESS).apply();
+        }
     }
 
     /** Native AAudio + Symphonia Dual-Deck Rust Audio Engine for MeeTune audio-only playback (default on). */

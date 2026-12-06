@@ -101,6 +101,10 @@ public final class MeeTunePlayerSkin {
 
         /** MEETUNE(video song): the picture goes back to the video player's own view. */
         void videoBack();
+
+        default void mixNextNow() { }
+
+        @Nullable default String autoMixBadge() { return null; }
     }
 
     private static final long TICK_MS = 250; // the sung line keeps up
@@ -146,6 +150,9 @@ public final class MeeTunePlayerSkin {
     private final ImageView mHeadLike;
     private final ImageView mHeadMore;
     private final ImageView mLyricsButton;
+    private final View mAutoMixBar;
+    private final TextView mAutoMixBadge;
+    private final View mMixNextButton;
     private final android.graphics.drawable.Drawable mLyricsButtonBg;
     @Nullable
     private Lyrics mLyrics;
@@ -237,6 +244,15 @@ public final class MeeTunePlayerSkin {
         mHeadLike = mRoot.findViewById(R.id.meetune_player_head_like);
         mHeadMore = mRoot.findViewById(R.id.meetune_player_head_more);
         mLyricsButton = mRoot.findViewById(R.id.meetune_player_lyrics);
+        mAutoMixBar = mRoot.findViewById(R.id.meetune_player_automix_bar);
+        mAutoMixBadge = mRoot.findViewById(R.id.meetune_player_automix_badge);
+        mMixNextButton = mRoot.findViewById(R.id.meetune_player_mix_next);
+        if (mMixNextButton != null) {
+            mMixNextButton.setOnClickListener(v -> {
+                com.newtube.mobile.ui.common.Haptics.click(v);
+                mControls.mixNextNow();
+            });
+        }
         mLyricsButtonBg = mLyricsButton.getBackground();
         mQueuePage = mRoot.findViewById(R.id.meetune_player_queue_page);
         mQueueClose = mRoot.findViewById(R.id.meetune_player_queue_close);
@@ -2520,6 +2536,13 @@ public final class MeeTunePlayerSkin {
         }
         mRoot.findViewById(R.id.meetune_player_volume_row).setVisibility(mFocus || !volume ? View.GONE : View.VISIBLE);
         mRoot.findViewById(R.id.meetune_player_info).setVisibility(mFocus || mLand || !format ? View.GONE : View.VISIBLE);
+        if (mAutoMixBar != null) {
+            String badge = mControls.autoMixBadge();
+            mAutoMixBar.setVisibility(!mFocus && !mLand && badge != null && !badge.isEmpty() ? View.VISIBLE : View.GONE);
+            if (mAutoMixBadge != null && badge != null) {
+                mAutoMixBadge.setText(badge);
+            }
+        }
         mRoot.findViewById(R.id.meetune_player_focus).setVisibility(mLand || !(volume || format) ? View.GONE : View.VISIBLE);
         setBare(!volume && !format && !mLand && mMode == NORMAL);
         commentsChanged();
@@ -3189,6 +3212,28 @@ public final class MeeTunePlayerSkin {
                 mFormatPending = false;
                 showFormat(format);
                 blurPill(false); // from blurred (pending) or empty: either way it blurs in
+            } else if (format == null && com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                com.newtube.mobile.dsp.RustAudioEngine.MixSnapshot snap =
+                        com.newtube.mobile.dsp.RustAudioEngine.get().getMixSnapshot();
+                if (snap != null && !snap.deckCodec.isEmpty() && snap.deckSampleRateHz > 0) {
+                    mFormatPending = false;
+                    mFormat.setText(snap.deckCodec);
+                    TextView sub = mRoot.findViewById(R.id.meetune_player_format_sub);
+                    float khz = snap.deckSampleRateHz / 1000f;
+                    String rateStr = (khz == Math.round(khz)
+                            ? String.valueOf(Math.round(khz))
+                            : String.format(Locale.US, "%.1f", khz)) + " kHz";
+                    sub.setText(snap.deckBits + "-bit  \u00b7  " + rateStr + "  \u00b7  AAudio Float");
+                    blurPill(false);
+                }
+            }
+        }
+        if (mAutoMixBar != null) {
+            String badge = mControls.autoMixBadge();
+            boolean showMix = !mFocus && !mLand && badge != null && !badge.isEmpty();
+            mAutoMixBar.setVisibility(showMix ? View.VISIBLE : View.GONE);
+            if (showMix && mAutoMixBadge != null) {
+                mAutoMixBadge.setText(badge);
             }
         }
         ((EqBars) mRoot.findViewById(R.id.meetune_player_eq)).setPlaying(playing);

@@ -61,6 +61,16 @@ final class MeeTuneCrossfade {
 
         /** The main player's bass knob (Automix), or null. */
         @Nullable BassSwap mainBass();
+
+        @Nullable com.liskovsoft.smartyoutubetv2.common.app.models.data.Video currentVideo();
+
+        @Nullable com.liskovsoft.smartyoutubetv2.common.app.models.data.Video nextQueueVideo();
+
+        void promoteRustHandoff(
+                com.liskovsoft.smartyoutubetv2.common.app.models.data.Video nextVideo,
+                @Nullable ExoPlayer standbyDashPlayer);
+
+        void advanceNextFallback();
     }
 
     private static final String TAG = "MeeTuneCrossfade";
@@ -135,6 +145,27 @@ final class MeeTuneCrossfade {
     private int mSeeks;
     private long mCheckAt;
 
+    // Dual-Deck Rust Audio Engine state
+    @Nullable private String mRustArmedId;
+    @Nullable private com.liskovsoft.smartyoutubetv2.common.app.models.data.Video mRustStandbyVideo;
+    @Nullable private ExoPlayer mStandbyDashPlayer;
+    @Nullable private com.newtube.mobile.dsp.RustFeederAudioSink mStandbySink;
+    @Nullable private MediaItemFormatInfo mNextDashFormat;
+    private boolean mRustTriggered;
+    private final com.newtube.mobile.dsp.RustAudioEngine.DirectListener mRustHandoffListener =
+            new com.newtube.mobile.dsp.RustAudioEngine.DirectListener() {
+                @Override public void onDirectPlayingChanged(boolean playing) { }
+                @Override public void onDirectPrepared(long durationMs) { }
+                @Override public void onDirectEnded() { }
+                @Override public void onDirectError(String reason) { }
+                @Override public void onMixStateChanged(com.newtube.mobile.dsp.RustAudioEngine.MixSnapshot snapshot) { }
+
+                @Override
+                public void onAutoMixHandoff(int newActiveDeck) {
+                    mHandler.post(() -> handleRustHandoff());
+                }
+            };
+
     MeeTuneCrossfade(Context context, Host host) {
         mContext = context; // the activity: made before it has a base context, used only after
         mHost = host;
@@ -143,22 +174,88 @@ final class MeeTuneCrossfade {
     void start() {
         if (!mRunning) {
             mRunning = true;
+            com.newtube.mobile.dsp.RustAudioEngine.get().addListener(mRustHandoffListener);
             mHandler.post(mTick);
         }
     }
 
     void stop() {
         mRunning = false;
+        com.newtube.mobile.dsp.RustAudioEngine.get().removeListener(mRustHandoffListener);
         mHandler.removeCallbacks(mTick);
         cancel();
+        releaseRustStandby();
         releaseProbes();
     }
 
     /** The blend's length, 0 when off. */
     private long fadeMs() {
-        int seconds = com.newtube.mobile.ui.meetune.MeeTune.crossfadeSeconds(mContext);
-        if (seconds == 0 && com.newtube.mobile.ui.meetune.MeeTune.automix(mContext)) seconds = AUTOMIX_DEFAULT_S;
-        return seconds * 1000L;
+        int mode = com.newtube.mobile.ui.meetune.MeeTune.mixMode(mContext);
+        if (mode == com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_GAPLESS) return 0L;
+        return com.newtube.mobile.ui.meetune.MeeTune.mixWindowSeconds(mContext) * 1000L;
+    }
+
+    /** Triggers an immediate DJ Auto-Mix / Crossfade into the next song in queue. */
+    void mixNextNow() {
+        com.newtube.mobile.dsp.RustAudioEngine eng = com.newtube.mobile.dsp.RustAudioEngine.get();
+        if (!eng.isAnyRustActive()) {
+            mHost.advanceNextFallback();
+            return;
+        }
+        int mixMode = com.newtube.mobile.ui.meetune.MeeTune.mixMode(mContext);
+        int effMode = mixMode == com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_GAPLESS
+                ? com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_SMART_DJ : mixMode;
+        long winMs = com.newtube.mobile.ui.meetune.MeeTune.mixWindowSeconds(mContext) * 1000L;
+        eng.setMixConfig(effMode, winMs);
+
+        com.liskovsoft.smartyoutubetv2.common.app.models.data.Video next = mHost.nextQueueVideo();
+        if (next == null || next.videoId == null) {
+            return;
+        }
+        int standbyDeck = eng.getStandbyDeck();
+        if (!next.videoId.equals(mRustArmedId)) {
+            if (!prebufferRustStandby(next)) {
+                mHost.advanceNextFallback();
+                return;
+            }
+            mHandler.postDelayed(() -> {
+                if (mRunning && !mRustTriggered) {
+                    mRustTriggered = true;
+                    eng.triggerMix(standbyDeck, -1);
+                }
+            }, 350L);
+            return;
+        }
+        mRustTriggered = true;
+        eng.triggerMix(standbyDeck, -1);
+    }
+
+    @Nullable
+    String badgeText() {
+        int mode = com.newtube.mobile.ui.meetune.MeeTune.mixMode(mContext);
+        com.newtube.mobile.dsp.RustAudioEngine eng = com.newtube.mobile.dsp.RustAudioEngine.get();
+        com.newtube.mobile.dsp.RustAudioEngine.MixSnapshot snap = eng.isAnyRustActive() ? eng.getMixSnapshot() : null;
+        if (snap == null || (!snap.mixActive && mode == com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_GAPLESS)) {
+            return null;
+        }
+        if (snap.mixActive) {
+            if (snap.beatmatched && snap.matchedBpm > 0) {
+                return mContext.getString(com.liskovsoft.smartyoutubetv2.tv.R.string.meetune_dj_mix_badge_bpm,
+                        Math.round(snap.matchedBpm));
+            }
+            return snap.mixMode == com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_SMART_DJ
+                    ? mContext.getString(com.liskovsoft.smartyoutubetv2.tv.R.string.meetune_dj_mix_badge)
+                    : mContext.getString(com.liskovsoft.smartyoutubetv2.tv.R.string.meetune_smooth_mix_badge);
+        }
+        if (mode == com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_SMART_DJ) {
+            double[] beats = eng.getDeckBeatInfo(snap.activeDeck);
+            if (beats != null && beats[0] > 40.0 && beats[2] >= 0.25) {
+                return mContext.getString(com.liskovsoft.smartyoutubetv2.tv.R.string.meetune_dj_ready_badge)
+                        + " • " + Math.round(beats[0]) + " BPM";
+            }
+            return mContext.getString(com.liskovsoft.smartyoutubetv2.tv.R.string.meetune_dj_mix_badge);
+        }
+        return mContext.getString(com.liskovsoft.smartyoutubetv2.tv.R.string.meetune_smooth_mix_badge);
     }
 
     /**
@@ -166,8 +263,19 @@ final class MeeTuneCrossfade {
      * {@code next}'s opening while this one still plays.
      */
     void analyzeNext(MediaItemFormatInfo next) {
+        if (next != null) {
+            mNextDashFormat = next;
+        }
         Media3PlayerController controller = mHost.controller();
         ExoPlayer main = controller != null ? controller.getExoPlayer() : null;
+        if (com.newtube.mobile.dsp.RustAudioEngine.get().isAnyRustActive() && next != null && next.getVideoId() != null) {
+            com.liskovsoft.smartyoutubetv2.common.app.models.data.Video nextVideo = mHost.nextQueueVideo();
+            if (nextVideo != null && next.getVideoId().equals(nextVideo.videoId)
+                    && !next.getVideoId().equals(mRustArmedId)) {
+                prebufferStandbyDashIfClose(nextVideo, next);
+            }
+            return;
+        }
         MediaItemFormatInfo current = mHost.formatInfo();
         String currentId = mHost.videoId();
         String nextId = next.getVideoId();
@@ -266,6 +374,9 @@ final class MeeTuneCrossfade {
     }
 
     private long step() {
+        if (com.newtube.mobile.dsp.RustAudioEngine.get().isAnyRustActive()) {
+            return stepRustEngine();
+        }
         Media3PlayerController controller = mHost.controller();
         ExoPlayer main = controller != null ? controller.getExoPlayer() : null;
         if (main == null) {
@@ -576,6 +687,149 @@ final class MeeTuneCrossfade {
         if (mTrim != 1f) controller.setTempoTrim(1f);
         mTrim = 1f;
         mRestoreAt = 0;
+    }
+
+    private long stepRustEngine() {
+        com.newtube.mobile.dsp.RustAudioEngine eng = com.newtube.mobile.dsp.RustAudioEngine.get();
+        int mixMode = com.newtube.mobile.ui.meetune.MeeTune.mixMode(mContext);
+        long windowMs = com.newtube.mobile.ui.meetune.MeeTune.mixWindowSeconds(mContext) * 1000L;
+        eng.setMixConfig(mixMode, windowMs);
+
+        com.newtube.mobile.dsp.RustAudioEngine.MixSnapshot snap = eng.getMixSnapshot();
+        if (snap == null || !snap.isPlaying || !mHost.crossfades()
+                || mixMode == com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_GAPLESS) {
+            return IDLE_TICK_MS;
+        }
+        if (snap.mixActive) {
+            return TICK_MS;
+        }
+        long durMs = snap.durationMs > 0 ? snap.durationMs
+                : (mHost.controller() != null ? mHost.controller().getDurationMs() : 0L);
+        long posMs = snap.positionMs >= 0 ? snap.positionMs
+                : (mHost.controller() != null ? mHost.controller().getPositionMs() : 0L);
+        if (durMs <= windowMs + 8_000 || posMs < 2_000) {
+            return IDLE_TICK_MS;
+        }
+
+        double[] beats = eng.getDeckBeatInfo(snap.activeDeck);
+        long effectiveEndMs = durMs;
+        if (beats != null && beats[4] > 0 && durMs - beats[4] > 0 && durMs - beats[4] <= MAX_SKIPPED_OUTRO_MS) {
+            effectiveEndMs = Math.round(beats[4]);
+        }
+        long remainingMs = effectiveEndMs - posMs;
+
+        if (remainingMs <= 22_000 && remainingMs > 800) {
+            com.liskovsoft.smartyoutubetv2.common.app.models.data.Video next = mHost.nextQueueVideo();
+            if (next != null && next.videoId != null && !next.videoId.equals(mRustArmedId)) {
+                prebufferRustStandby(next);
+            }
+        }
+        if (!mRustTriggered && mRustStandbyVideo != null && remainingMs <= windowMs && remainingMs > 150) {
+            mRustTriggered = true;
+            eng.triggerMix(eng.getStandbyDeck(), -1);
+        }
+        return remainingMs <= 25_000 ? TICK_MS : IDLE_TICK_MS;
+    }
+
+    private void prebufferStandbyDashIfClose(
+            com.liskovsoft.smartyoutubetv2.common.app.models.data.Video next, MediaItemFormatInfo info) {
+        com.newtube.mobile.dsp.RustAudioEngine.MixSnapshot snap = com.newtube.mobile.dsp.RustAudioEngine.get().getMixSnapshot();
+        if (snap != null && snap.durationMs > 0 && snap.durationMs - snap.positionMs <= 24_000) {
+            prebufferRustStandby(next);
+        }
+    }
+
+    private boolean prebufferRustStandby(com.liskovsoft.smartyoutubetv2.common.app.models.data.Video next) {
+        if (next.videoId == null || !mHost.crossfades()) {
+            return false;
+        }
+        releaseRustStandby();
+        com.newtube.mobile.dsp.RustAudioEngine eng = com.newtube.mobile.dsp.RustAudioEngine.get();
+        int standbyDeck = eng.getStandbyDeck();
+
+        if (next.isLocal() || com.newtube.mobile.addons.AddonModels.isAddonUri(next.videoId) || next.localUri != null) {
+            String uri = next.localUri != null ? next.localUri
+                    : (next.videoId.startsWith("local:")
+                    ? android.content.ContentUris.withAppendedId(
+                            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                            Long.parseLong(next.videoId.substring(6))).toString()
+                    : next.videoId);
+            if (eng.openDirect(mContext, standbyDeck, uri, next.getDurationMs(), false)) {
+                mRustArmedId = next.videoId;
+                mRustStandbyVideo = next;
+                mRustTriggered = false;
+                return true;
+            }
+            return false;
+        }
+
+        if (mNextDashFormat != null && next.videoId.equals(mNextDashFormat.getVideoId())
+                && mHost.controller() != null && !mNextDashFormat.isLive()) {
+            mRustArmedId = next.videoId;
+            mRustStandbyVideo = next;
+            mRustTriggered = false;
+            MediaItemFormatInfo fmt = mNextDashFormat;
+            mHost.controller().buildSourceAsync(fmt, source -> {
+                if (!mRunning || !next.videoId.equals(mRustArmedId) || source == null) {
+                    return;
+                }
+                androidx.media3.exoplayer.trackselection.DefaultTrackSelector selector =
+                        new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(mContext);
+                selector.setParameters(selector.buildUponParameters()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .setMaxAudioBitrate(mHost.maxAudioBitrate()));
+                androidx.media3.exoplayer.DefaultRenderersFactory rf =
+                        new androidx.media3.exoplayer.DefaultRenderersFactory(mContext) {
+                            @Override
+                            protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(
+                                    Context ctx, boolean enableFloat, boolean enableParams) {
+                                androidx.media3.exoplayer.audio.AudioSink base =
+                                        new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(ctx)
+                                                .setEnableFloatOutput(true)
+                                                .build();
+                                mStandbySink = new com.newtube.mobile.dsp.RustFeederAudioSink(ctx, base, standbyDeck);
+                                mStandbySink.setSessionHints(true, false, next.getDurationMs());
+                                return mStandbySink;
+                            }
+                        };
+                ExoPlayer standby = new ExoPlayer.Builder(mContext, rf)
+                        .setTrackSelector(selector)
+                        .build();
+                standby.setMediaSource(source);
+                standby.setPlayWhenReady(true);
+                standby.prepare();
+                mStandbyDashPlayer = standby;
+            });
+            return true;
+        }
+        return false;
+    }
+
+    private void handleRustHandoff() {
+        if (mRustStandbyVideo == null) {
+            mRustTriggered = false;
+            return;
+        }
+        com.liskovsoft.smartyoutubetv2.common.app.models.data.Video promoted = mRustStandbyVideo;
+        ExoPlayer adopted = mStandbyDashPlayer;
+        mRustStandbyVideo = null;
+        mStandbyDashPlayer = null;
+        mStandbySink = null;
+        mRustArmedId = null;
+        mRustTriggered = false;
+        mHost.promoteRustHandoff(promoted, adopted);
+    }
+
+    private void releaseRustStandby() {
+        mRustArmedId = null;
+        mRustStandbyVideo = null;
+        mRustTriggered = false;
+        mStandbySink = null;
+        if (mStandbyDashPlayer != null) {
+            mStandbyDashPlayer.release();
+            mStandbyDashPlayer = null;
+        }
     }
 
     private void releaseTail() {

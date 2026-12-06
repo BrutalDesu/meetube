@@ -81,9 +81,33 @@ public class Media3PlayerController implements Player.Listener {
     private boolean mOnSourceChanged;
     private boolean mIsEnded;
     @Nullable private com.newtube.mobile.dsp.RustFeederAudioSink mRustSink;
+    @Nullable private ExoPlayer mAdoptedDashPlayer;
     private volatile boolean mRustDirectActive;
     private volatile boolean mRustPreparedFired;
     private volatile boolean mRustPlaying;
+    private final Player.Listener mAdoptedDashListener = new Player.Listener() {
+        @Override
+        public void onPlaybackStateChanged(int playbackState) {
+            if (mAdoptedDashPlayer != null && playbackState == Player.STATE_ENDED && !mIsEnded) {
+                mAdoptedDashPlayer.release();
+                mAdoptedDashPlayer = null;
+                mIsEnded = true;
+                mEventListener.onPlayEnd();
+            }
+        }
+
+        @Override
+        public void onIsPlayingChanged(boolean isPlaying) {
+            if (mAdoptedDashPlayer == null) return;
+            UsageStats.playing(isPlaying, true);
+            DiscordPresence.update(mContext, Media3PlayerController.this);
+            if (isPlaying) {
+                mEventListener.onPlay();
+            } else {
+                mEventListener.onPause();
+            }
+        }
+    };
     private final com.newtube.mobile.dsp.RustAudioEngine.DirectListener mRustDirectListener =
             new com.newtube.mobile.dsp.RustAudioEngine.DirectListener() {
                 @Override
@@ -732,6 +756,42 @@ public class Media3PlayerController implements Player.Listener {
         return true;
     }
 
+    public void adoptRustStandbyHandoff(Video nextVideo, @Nullable ExoPlayer standbyDashPlayer) {
+        if (mAdoptedDashPlayer != null) {
+            mAdoptedDashPlayer.removeListener(mAdoptedDashListener);
+            mAdoptedDashPlayer.release();
+            mAdoptedDashPlayer = null;
+        }
+        stopSwitchFade();
+        disarmRepoint();
+        mPendingOpen = null;
+        if (mPlayer != null && mPlayer.getMediaItemCount() > 0) {
+            mPlayer.stop();
+            mPlayer.clearMediaItems();
+        }
+        mVideo = new java.lang.ref.WeakReference<>(nextVideo);
+        mIsEnded = false;
+        mOnSourceChanged = false;
+        if (standbyDashPlayer != null) {
+            mRustDirectActive = false;
+            mRustPlaying = true;
+            mAdoptedDashPlayer = standbyDashPlayer;
+            standbyDashPlayer.addListener(mAdoptedDashListener);
+        } else {
+            mRustDirectActive = true;
+            mRustPreparedFired = true;
+            mRustPlaying = true;
+        }
+        mEventListener.onSourceChanged(nextVideo);
+        mEventListener.onVideoLoaded(nextVideo);
+        if (mOnVideoLoaded != null) {
+            mOnVideoLoaded.run();
+        }
+        UsageStats.videoOpened(true);
+        DiscordPresence.update(mContext, this);
+        mEventListener.onPlay();
+    }
+
     private void updateRustSinkHints() {
         if (mRustSink == null) return;
         Video v = getVideo();
@@ -947,6 +1007,9 @@ public class Media3PlayerController implements Player.Listener {
     // ---------------------------------------------------------------------------------
 
     public long getPositionMs() {
+        if (mAdoptedDashPlayer != null) {
+            return mAdoptedDashPlayer.getCurrentPosition();
+        }
         if (mRustDirectActive) {
             return com.newtube.mobile.dsp.RustAudioEngine.get().getPositionMs();
         }
@@ -973,6 +1036,11 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     private void seekTo(long positionMs) {
+        if (mAdoptedDashPlayer != null) {
+            long dur = mAdoptedDashPlayer.getDuration();
+            mAdoptedDashPlayer.seekTo(dur > 0 && dur != C.TIME_UNSET ? Math.min(positionMs, dur) : positionMs);
+            return;
+        }
         if (mRustDirectActive) {
             com.newtube.mobile.dsp.RustAudioEngine.get().seekTo(positionMs);
             return;
@@ -1125,6 +1193,10 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public long getDurationMs() {
+        if (mAdoptedDashPlayer != null) {
+            long d = mAdoptedDashPlayer.getDuration();
+            return d != C.TIME_UNSET ? d : -1;
+        }
         if (mRustDirectActive) {
             long dur = com.newtube.mobile.dsp.RustAudioEngine.get().getDurationMs();
             return dur > 0 ? dur : -1;
@@ -1155,6 +1227,11 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public void setPlayWhenReady(boolean play) {
+        if (mAdoptedDashPlayer != null) {
+            mAdoptedDashPlayer.setPlayWhenReady(play);
+            com.newtube.mobile.dsp.RustAudioEngine.get().setMasterPlaying(play);
+            return;
+        }
         if (mRustDirectActive) {
             mRustPlaying = play;
             com.newtube.mobile.dsp.RustAudioEngine.get().setPlayWhenReady(play);
@@ -1197,6 +1274,9 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public boolean getPlayWhenReady() {
+        if (mAdoptedDashPlayer != null) {
+            return mAdoptedDashPlayer.getPlayWhenReady();
+        }
         if (mRustDirectActive) {
             return mRustPlaying;
         }
@@ -1206,10 +1286,16 @@ public class Media3PlayerController implements Player.Listener {
     /** MEETUNE: the audio track playing now, for the music player's format line. */
     @androidx.annotation.Nullable
     public androidx.media3.common.Format getPlayingAudioFormat() {
+        if (mAdoptedDashPlayer != null) {
+            return mAdoptedDashPlayer.getAudioFormat();
+        }
         return mPlayer != null ? mPlayer.getAudioFormat() : null;
     }
 
     public boolean isPlaying() {
+        if (mAdoptedDashPlayer != null) {
+            return mAdoptedDashPlayer.getPlaybackState() == Player.STATE_READY && mAdoptedDashPlayer.getPlayWhenReady();
+        }
         if (mRustDirectActive) {
             return com.newtube.mobile.dsp.RustAudioEngine.get().isDirectPlaying();
         }
@@ -1221,11 +1307,11 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public boolean isLoading() {
-        return !mRustDirectActive && mPlayer != null && mPlayer.isLoading();
+        return mAdoptedDashPlayer == null && !mRustDirectActive && mPlayer != null && mPlayer.isLoading();
     }
 
     public boolean containsMedia() {
-        if (mRustDirectActive) {
+        if (mAdoptedDashPlayer != null || mRustDirectActive) {
             return true;
         }
         // Must be media-item based, NOT playback-state based: a fatal player error puts ExoPlayer
@@ -1237,6 +1323,11 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public void resetPlayerState() {
+        if (mAdoptedDashPlayer != null) {
+            mAdoptedDashPlayer.removeListener(mAdoptedDashListener);
+            mAdoptedDashPlayer.release();
+            mAdoptedDashPlayer = null;
+        }
         if (mRustDirectActive) {
             mRustDirectActive = false;
             mRustPlaying = false;
@@ -1398,6 +1489,11 @@ public class Media3PlayerController implements Player.Listener {
 
     public void release() {
         com.newtube.mobile.dsp.RustAudioEngine.get().removeListener(mRustDirectListener);
+        if (mAdoptedDashPlayer != null) {
+            mAdoptedDashPlayer.removeListener(mAdoptedDashListener);
+            mAdoptedDashPlayer.release();
+            mAdoptedDashPlayer = null;
+        }
         if (mRustDirectActive) {
             mRustDirectActive = false;
             mRustPlaying = false;

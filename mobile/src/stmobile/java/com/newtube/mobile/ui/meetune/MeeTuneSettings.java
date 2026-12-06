@@ -990,14 +990,44 @@ final class MeeTuneSettings {
 
     // ------------------------------------------------------------------------------ controls
 
-    /** MEETUNE: Crossfade, Off (gapless: each song plays to its end) to 12 s, on a slider. */
+    /** MEETUNE: Mix mode (Smart DJ Mix, Smooth Crossfade, Gapless) and 4s..16s window slider. */
     private void crossfade() {
+        String[] modeLabels = {
+                getString(R.string.meetune_mix_mode_gapless),
+                getString(R.string.meetune_mix_mode_smooth),
+                getString(R.string.meetune_mix_mode_dj)
+        };
+        String[] modeNotes = {
+                getString(R.string.meetune_mix_mode_gapless_summary),
+                getString(R.string.meetune_mix_mode_smooth_summary),
+                getString(R.string.meetune_mix_mode_dj_summary)
+        };
+        int curMode = MeeTune.mixMode(mActivity);
+        LinearLayout modeCard = card();
+        row(modeCard, R.drawable.ic_badge_mix, getString(R.string.meetune_mix_mode),
+                modeLabels[curMode], null, true,
+                v -> choose(getString(R.string.meetune_mix_mode), modeLabels, modeNotes, curMode, picked -> {
+                    MeeTune.setMixMode(mActivity, picked);
+                    rebuild();
+                }));
+        if (com.newtube.mobile.dsp.RustAudioEngine.get().isAnyRustActive()) {
+            modeCard.addView(divider());
+            tip(modeCard, R.drawable.ic_meetune_forward, getString(R.string.meetune_mix_next_now),
+                    getString(R.string.meetune_mix_next_summary), null, true, v -> {
+                        boolean ok = com.newtube.mobile.dsp.RustAudioEngine.get().triggerMix(
+                                com.newtube.mobile.dsp.RustAudioEngine.get().getStandbyDeck(), -1);
+                        if (!ok) {
+                            MobileSnackbar.show(mActivity, R.string.meetune_mix_next_summary);
+                        }
+                    });
+        }
+
         LinearLayout card = card();
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout top = new LinearLayout(mActivity);
         top.setPadding(dp(8), 0, dp(8), 0);
         TextView title = text(17, R.color.mobile_color_on_surface);
-        title.setText(R.string.meetune_crossfade);
+        title.setText(R.string.meetune_mix_window);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         TextView value = text(17, R.color.mobile_color_on_surface_secondary);
         top.addView(value);
@@ -1008,25 +1038,33 @@ final class MeeTuneSettings {
         faceParams.setMargins(dp(8), dp(12), dp(8), 0);
         card.addView(face, faceParams);
         GlassSlider slider = new GlassSlider(mActivity);
-        slider.setMax(12);
-        slider.setProgress(MeeTune.crossfadeSeconds(mActivity));
-        slider.setContentDescription(getString(R.string.meetune_crossfade));
+        // 0 = Gapless Off, 1..13 -> 4 s .. 16 s configurable window
+        slider.setMax(13);
+        int curSec = MeeTune.crossfadeSeconds(mActivity);
+        int initProg = curSec >= 4 ? Math.min(13, curSec - 3) : 0;
+        slider.setProgress(initProg);
+        slider.setContentDescription(getString(R.string.meetune_mix_window));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(6);
         card.addView(slider, params);
-        Runnable show = () -> value.setText(slider.getProgress() == 0 ? getString(R.string.meetune_crossfade_off)
-                : mActivity.getString(R.string.meetune_crossfade_seconds, slider.getProgress()));
+        java.util.function.IntUnaryOperator progToSec = p -> p <= 0 ? 0 : Math.min(16, p + 3);
+        Runnable show = () -> {
+            int s = progToSec.applyAsInt(slider.getProgress());
+            value.setText(s == 0 ? getString(R.string.meetune_crossfade_off)
+                    : mActivity.getString(R.string.meetune_crossfade_seconds, s));
+        };
         show.run();
-        face.set(slider.getProgress(), false);
+        face.set(Math.min(12, progToSec.applyAsInt(initProg)), false);
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
                 if (!fromUser) return;
                 Haptics.tick(s);
                 show.run();
-                face.set(progress, true);
-                MeeTune.setCrossfadeSeconds(mActivity, progress);
+                int sec = progToSec.applyAsInt(progress);
+                face.set(Math.min(12, sec), true);
+                MeeTune.setCrossfadeSeconds(mActivity, sec);
             }
 
             @Override
@@ -1036,12 +1074,10 @@ final class MeeTuneSettings {
             @Override
             public void onStopTrackingTouch(SeekBar s) {
                 face.release();
+                rebuild();
             }
         });
         note(R.string.meetune_crossfade_note);
-        LinearLayout mix = card();
-        tip(mix, R.drawable.ic_badge_mix, getString(R.string.meetune_automix), getString(R.string.meetune_automix_summary),
-                MeeTune.automix(mActivity), false, v -> MeeTune.setAutomix(mActivity, !MeeTune.automix(mActivity)));
         volume();
     }
 

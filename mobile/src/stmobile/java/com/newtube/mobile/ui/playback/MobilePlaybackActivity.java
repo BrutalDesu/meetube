@@ -599,6 +599,42 @@ public class MobilePlaybackActivity extends MobileActivity
         public com.newtube.mobile.player.BassSwap mainBass() {
             return mPlayerInitializer != null ? mPlayerInitializer.getBassSwap() : null;
         }
+
+        @Nullable
+        @Override
+        public Video currentVideo() {
+            return getVideo();
+        }
+
+        @Nullable
+        @Override
+        public Video nextQueueVideo() {
+            com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.SuggestionsController suggestions =
+                    mPresenter != null ? mPresenter.getController(
+                            com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.SuggestionsController.class)
+                            : null;
+            return suggestions != null ? suggestions.getNext() : null;
+        }
+
+        @Override
+        public void promoteRustHandoff(Video nextVideo, @Nullable ExoPlayer standbyDashPlayer) {
+            if (isFinishing() || isDestroyed() || nextVideo == null) {
+                if (standbyDashPlayer != null) standbyDashPlayer.release();
+                return;
+            }
+            com.liskovsoft.smartyoutubetv2.common.app.models.data.Playlist.instance().setCurrent(nextVideo);
+            if (mExoPlayerController != null) {
+                mExoPlayerController.adoptRustStandbyHandoff(nextVideo, standbyDashPlayer);
+            }
+            setVideo(nextVideo);
+        }
+
+        @Override
+        public void advanceNextFallback() {
+            if (mPresenter != null) {
+                mPresenter.onNextClicked();
+            }
+        }
     });
     private ExoPlayer mPlayer;
     // NEWTUBE(bench): position/seek evidence for the in-app source benchmark; null unless
@@ -4451,6 +4487,12 @@ public class MobilePlaybackActivity extends MobileActivity
             }
             @Nullable @Override public androidx.media3.common.Format audioFormat() {
                 return mExoPlayerController != null ? mExoPlayerController.getPlayingAudioFormat() : null;
+            }
+            @Override public void mixNextNow() {
+                mCrossfade.mixNextNow();
+            }
+            @Nullable @Override public String autoMixBadge() {
+                return mCrossfade.badgeText();
             }
         };
     }

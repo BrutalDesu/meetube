@@ -808,6 +808,62 @@
         </com.newtube.mobile.ui.common.GlassView>
 
         <LinearLayout
+            android:id="@+id/meetune_player_automix_bar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <com.newtube.mobile.ui.common.GlassView
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                app:glassCornerRadius="999dp"
+                app:glassOnGlass="true"
+                app:glassTint="@color/meetune_player_glass">
+
+                <TextView
+                    android:id="@+id/meetune_player_automix_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:fontFamily="?attr/appFontMedium"
+                    android:gravity="center"
+                    android:paddingHorizontal="12dp"
+                    android:singleLine="true"
+                    android:textColor="#D9FFFFFF"
+                    android:textSize="11sp" />
+
+            </com.newtube.mobile.ui.common.GlassView>
+
+            <com.newtube.mobile.ui.common.GlassView
+                android:id="@+id/meetune_player_mix_next"
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                android:layout_marginStart="8dp"
+                app:glassCornerRadius="999dp"
+                app:glassOnGlass="true"
+                app:glassTint="#2EFFFFFF">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:background="?attr/selectableItemBackground"
+                    android:duplicateParentState="true"
+                    android:fontFamily="?attr/appFontMedium"
+                    android:gravity="center"
+                    android:paddingHorizontal="12dp"
+                    android:singleLine="true"
+                    android:text="@string/meetune_mix_next_now"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="11sp" />
+
+            </com.newtube.mobile.ui.common.GlassView>
+
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"

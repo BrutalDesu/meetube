@@ -560,6 +560,13 @@ public final class RustAudioEngine {
         return mHandle != 0 && MeetubeNative.nativeEngineDeckIsEnded(mHandle, deck & 1);
     }
 
+    public void setMasterPlaying(boolean play) {
+        long h = ensureHandle(mAppContext);
+        if (h != 0) {
+            MeetubeNative.nativeEngineSetMasterPlaying(h, play);
+        }
+    }
+
     public void setDeckPlaying(int deck, boolean playing) {
         if (mHandle != 0) {
             MeetubeNative.nativeEngineSetDeckPlaying(mHandle, deck & 1, playing);
