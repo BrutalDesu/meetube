@@ -2373,6 +2373,7 @@ public class MobilePlaybackActivity extends MobileActivity
         mPlayer.setSeekParameters(MOBILE_SEEK_PARAMETERS);
 
         mExoPlayerController.setPlayer(mPlayer);
+        mExoPlayerController.setRustFeederSink(mPlayerInitializer.getRustFeederSink());
         mExoPlayerController.attachPreloader(mPlayerInitializer.getPreloadManagerBuilder(),
                 mPlayerInitializer.getPreloadTrackSelector());
         mPlayerView.setPlayer(mPlayer);

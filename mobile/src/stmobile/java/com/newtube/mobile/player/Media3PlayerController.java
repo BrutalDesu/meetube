@@ -80,6 +80,62 @@ public class Media3PlayerController implements Player.Listener {
     private WeakReference<Video> mVideo;
     private boolean mOnSourceChanged;
     private boolean mIsEnded;
+    @Nullable private com.newtube.mobile.dsp.RustFeederAudioSink mRustSink;
+    private volatile boolean mRustDirectActive;
+    private volatile boolean mRustPreparedFired;
+    private volatile boolean mRustPlaying;
+    private final com.newtube.mobile.dsp.RustAudioEngine.DirectListener mRustDirectListener =
+            new com.newtube.mobile.dsp.RustAudioEngine.DirectListener() {
+                @Override
+                public void onDirectPlayingChanged(boolean playing) {
+                    if (!mRustDirectActive) return;
+                    mRustPlaying = playing;
+                    UsageStats.playing(playing, true);
+                    DiscordPresence.update(mContext, Media3PlayerController.this);
+                    if (playing) {
+                        mEventListener.onPlay();
+                    } else {
+                        mEventListener.onPause();
+                    }
+                }
+
+                @Override
+                public void onDirectPrepared(long durationMs) {
+                    if (!mRustDirectActive || mRustPreparedFired) return;
+                    mRustPreparedFired = true;
+                    if (mOnSourceChanged) {
+                        mOnSourceChanged = false;
+                        mEventListener.onVideoLoaded(getVideo());
+                        UsageStats.videoOpened(true);
+                        DiscordPresence.update(mContext, Media3PlayerController.this);
+                        if (mOnVideoLoaded != null) {
+                            mOnVideoLoaded.run();
+                        }
+                    }
+                }
+
+                @Override
+                public void onDirectEnded() {
+                    if (!mRustDirectActive || mIsEnded) return;
+                    mRustDirectActive = false;
+                    mRustPlaying = false;
+                    mIsEnded = true;
+                    mEventListener.onPlayEnd();
+                }
+
+                @Override
+                public void onDirectError(String reason) {
+                    if (!mRustDirectActive) return;
+                    mRustDirectActive = false;
+                    mRustPlaying = false;
+                    mEventListener.onEngineError(
+                            ExoPlaybackException.TYPE_SOURCE, -1,
+                            new IllegalStateException(reason != null ? reason : "Rust decoder error"));
+                }
+
+                @Override public void onAutoMixHandoff(int newActiveDeck) { }
+                @Override public void onMixStateChanged(com.newtube.mobile.dsp.RustAudioEngine.MixSnapshot snapshot) { }
+            };
     /**
      * NetPath milestone 4 gate: media3 re-renders a "first" frame on every surface/stream refresh
      * (a live window slide every ~2s made this line fire 400+ times per session) - log only the
@@ -547,6 +603,15 @@ public class Media3PlayerController implements Player.Listener {
 
     public void openUrlList(List<String> urlList) {
         mReadinessAnswer = null;
+        if (urlList != null && !urlList.isEmpty()
+                && com.newtube.mobile.dsp.RustAudioEngine.shouldUseDirectRust(mContext, getVideo(), urlList.get(0))) {
+            java.io.File subtitle = !urlList.get(0).startsWith("http")
+                    && !com.newtube.mobile.addons.AddonModels.isAddonUri(urlList.get(0))
+                    ? com.newtube.mobile.downloads.DownloadSubtitles.find(mContext, getVideoId()) : null;
+            if (subtitle == null && openDirectRustSource(urlList.get(0))) {
+                return;
+            }
+        }
         if (urlList != null && urlList.size() == 1
                 && com.newtube.mobile.addons.AddonModels.isAddonUri(urlList.get(0))) {
             final String addonUri = urlList.get(0);
@@ -644,6 +709,38 @@ public class Media3PlayerController implements Player.Listener {
         }));
     }
 
+    private boolean openDirectRustSource(String uriOrAddon) {
+        resetPlayerState();
+        if (!com.newtube.mobile.addons.AddonModels.isAddonUri(uriOrAddon)) {
+            AudioPathMonitor.clearAddonStreamHint();
+        }
+        mRustDirectActive = true;
+        mRustPreparedFired = false;
+        mRustPlaying = true;
+        mIsEnded = false;
+        mOnSourceChanged = true;
+        com.newtube.mobile.dsp.RustAudioEngine eng = com.newtube.mobile.dsp.RustAudioEngine.get();
+        eng.addListener(mRustDirectListener);
+        Video video = getVideo();
+        long durMs = video != null ? Math.max(0L, video.getDurationMs()) : 0L;
+        mEventListener.onSourceChanged(video);
+        if (!eng.openDirect(mContext, eng.getActiveDeck(), uriOrAddon, durMs, true)) {
+            mRustDirectActive = false;
+            mRustPlaying = false;
+            return false;
+        }
+        return true;
+    }
+
+    private void updateRustSinkHints() {
+        if (mRustSink == null) return;
+        Video v = getVideo();
+        boolean musicOnly = v != null && MeeTune.isMusic(v) && !MeeTune.isVideoSong(v);
+        boolean hasVideoTrack = v != null && MeeTune.isVideoSong(v);
+        long durMs = v != null ? Math.max(0L, v.getDurationMs()) : 0L;
+        mRustSink.setSessionHints(musicOnly, hasVideoTrack, durMs);
+    }
+
     private void openMediaSource(@Nullable MediaSource mediaSource, String netPathType) {
         if (mPlayer == null) {
             // Nothing downstream reports this, so without a line here the open simply evaporates:
@@ -666,6 +763,12 @@ public class Media3PlayerController implements Player.Listener {
         }
 
         resetPlayerState(); // same video-artifact fix as the legacy controller
+        if (mRustDirectActive) {
+            mRustDirectActive = false;
+            mRustPlaying = false;
+            com.newtube.mobile.dsp.RustAudioEngine.get().stopDirect();
+        }
+        updateRustSinkHints();
         if (!"addon".equals(netPathType)) {
             AudioPathMonitor.clearAddonStreamHint();
         }
@@ -844,6 +947,9 @@ public class Media3PlayerController implements Player.Listener {
     // ---------------------------------------------------------------------------------
 
     public long getPositionMs() {
+        if (mRustDirectActive) {
+            return com.newtube.mobile.dsp.RustAudioEngine.get().getPositionMs();
+        }
         if (mPlayer == null) {
             return -1;
         }
@@ -867,6 +973,10 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     private void seekTo(long positionMs) {
+        if (mRustDirectActive) {
+            com.newtube.mobile.dsp.RustAudioEngine.get().seekTo(positionMs);
+            return;
+        }
         if (mNextPreloader != null) {
             mNextPreloader.onSeek();
         }
@@ -1015,6 +1125,10 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public long getDurationMs() {
+        if (mRustDirectActive) {
+            long dur = com.newtube.mobile.dsp.RustAudioEngine.get().getDurationMs();
+            return dur > 0 ? dur : -1;
+        }
         if (mPlayer == null) {
             return -1;
         }
@@ -1041,6 +1155,11 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public void setPlayWhenReady(boolean play) {
+        if (mRustDirectActive) {
+            mRustPlaying = play;
+            com.newtube.mobile.dsp.RustAudioEngine.get().setPlayWhenReady(play);
+            return;
+        }
         if (mPlayer == null) {
             return;
         }
@@ -1078,6 +1197,9 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public boolean getPlayWhenReady() {
+        if (mRustDirectActive) {
+            return mRustPlaying;
+        }
         return mPlayer != null && mPlayer.getPlayWhenReady() && !mFadingPause;
     }
 
@@ -1088,6 +1210,9 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public boolean isPlaying() {
+        if (mRustDirectActive) {
+            return com.newtube.mobile.dsp.RustAudioEngine.get().isDirectPlaying();
+        }
         if (mPlayer == null) {
             return false;
         }
@@ -1096,10 +1221,13 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public boolean isLoading() {
-        return mPlayer != null && mPlayer.isLoading();
+        return !mRustDirectActive && mPlayer != null && mPlayer.isLoading();
     }
 
     public boolean containsMedia() {
+        if (mRustDirectActive) {
+            return true;
+        }
         // Must be media-item based, NOT playback-state based: a fatal player error puts ExoPlayer
         // in STATE_IDLE BEFORE onPlayerError is dispatched, and VideoStateController's error-path
         // position save is guarded by containsMedia(). With the state-based check every
@@ -1109,6 +1237,11 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public void resetPlayerState() {
+        if (mRustDirectActive) {
+            mRustDirectActive = false;
+            mRustPlaying = false;
+            com.newtube.mobile.dsp.RustAudioEngine.get().stopDirect();
+        }
         // Any in-flight off-main source build is now stale (a new open resets first, and
         // openMediaSource itself resets) - drop it instead of letting it prepare later.
         mOpenGeneration.invalidate(this::dropMismatchedStash);
@@ -1203,6 +1336,10 @@ public class Media3PlayerController implements Player.Listener {
     // Wiring
     // ---------------------------------------------------------------------------------
 
+    public void setRustFeederSink(@Nullable com.newtube.mobile.dsp.RustFeederAudioSink sink) {
+        mRustSink = sink;
+    }
+
     public void setPlayer(ExoPlayer player) {
         mPlayer = player;
         sCurrent = this;
@@ -1260,6 +1397,12 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public void release() {
+        com.newtube.mobile.dsp.RustAudioEngine.get().removeListener(mRustDirectListener);
+        if (mRustDirectActive) {
+            mRustDirectActive = false;
+            mRustPlaying = false;
+            com.newtube.mobile.dsp.RustAudioEngine.get().stopDirect();
+        }
         disarmRepoint();
         // Also prevents a running prebuild from repopulating the stash after this cleanup.
         mOpenGeneration.invalidate(this::clearStashedSource);
@@ -1653,12 +1796,15 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public void setVolume(float volume) {
-        if (mPlayer != null && volume >= 0 && !Float.isInfinite(volume)) {
+        if (volume >= 0 && !Float.isInfinite(volume)) {
             mUserVolume = volume;
-            // MEETUBE(issue #177): media3 stays at <= 1; the session effect supplies the boost.
-            mPlayer.setVolume(Math.min(volume, 1f) * mLoudnessGain * mFadeGain);
-            if (mAudioEffects != null) {
-                mAudioEffects.setVolume(volume);
+            com.newtube.mobile.dsp.RustAudioEngine.get().syncVolumeBalance(mContext);
+            if (mPlayer != null) {
+                // MEETUBE(issue #177): media3 stays at <= 1; the session effect supplies the boost.
+                mPlayer.setVolume(Math.min(volume, 1f) * mLoudnessGain * mFadeGain);
+                if (mAudioEffects != null) {
+                    mAudioEffects.setVolume(volume);
+                }
             }
         }
     }

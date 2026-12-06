@@ -1,0 +1,237 @@
+package com.newtube.mobile.dsp;
+
+import android.content.Context;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.PlaybackParameters;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.ForwardingAudioSink;
+
+import java.nio.ByteBuffer;
+
+/**
+ * Wraps the Media3 {@link AudioSink} so that YouTube / YT Music DASH streams in MeeTune
+ * audio-only mode feed decoded PCM directly into {@link RustAudioEngine}'s lock-free ring buffer
+ * (AAudio float32 + 64-bit Master DSP + Dual-Deck AutoMix), while seamlessly delegating synced
+ * YouTube video playback and API 34+ USB Bit-Perfect mode to Android {@code AudioTrack}.
+ */
+public final class RustFeederAudioSink extends ForwardingAudioSink {
+    private final Context mContext;
+    private final int mConfiguredDeck;
+    private volatile int mResolvedDeck;
+    private volatile boolean mMusicMode;
+    private volatile boolean mHasVideoTrack;
+    private volatile long mExpectedDurationMs;
+    private volatile boolean mFeedingRust;
+    private int mSampleRate = 48_000;
+    private int mChannels = 2;
+    private boolean mIsFloat = true;
+    private long mFramesFed;
+    private long mBaseAnchorUs;
+    private boolean mEosSent;
+    private boolean mPlaying;
+    private PlaybackParameters mPlaybackParams = PlaybackParameters.DEFAULT;
+
+    public RustFeederAudioSink(@NonNull Context context, @NonNull AudioSink delegate, int targetDeck) {
+        super(delegate);
+        mContext = context.getApplicationContext();
+        mConfiguredDeck = targetDeck;
+        mResolvedDeck = targetDeck < 0 ? 0 : (targetDeck & 1);
+    }
+
+    public void setSessionHints(boolean musicAudioOnly, boolean hasVideoTrack, long durationMs) {
+        mMusicMode = musicAudioOnly;
+        mHasVideoTrack = hasVideoTrack;
+        mExpectedDurationMs = Math.max(0L, durationMs);
+    }
+
+    private boolean canIntercept() {
+        return mMusicMode
+                && !mHasVideoTrack
+                && RustAudioEngine.isEngineSupported()
+                && com.newtube.mobile.ui.meetune.MeeTune.rustAudioEngine(mContext)
+                && !com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isEnabled(mContext)
+                && !RustAudioEngine.get().isDirectActive();
+    }
+
+    @Override
+    public void configure(Format inputFormat, int specifiedBufferSize, @Nullable int[] outputChannels)
+            throws ConfigurationException {
+        boolean intercept = canIntercept()
+                && (inputFormat.pcmEncoding == C.ENCODING_PCM_FLOAT
+                || inputFormat.pcmEncoding == C.ENCODING_PCM_16BIT);
+        mFeedingRust = intercept;
+        if (intercept) {
+            mResolvedDeck = mConfiguredDeck < 0 ? RustAudioEngine.get().getActiveDeck() : (mConfiguredDeck & 1);
+            mSampleRate = Math.max(8_000, inputFormat.sampleRate);
+            mChannels = Math.max(1, inputFormat.channelCount);
+            mIsFloat = inputFormat.pcmEncoding == C.ENCODING_PCM_FLOAT;
+            mFramesFed = 0;
+            mBaseAnchorUs = 0;
+            mEosSent = false;
+            RustAudioEngine.get().openPcmFeeder(
+                    mResolvedDeck, mSampleRate, mChannels, mExpectedDurationMs,
+                    mConfiguredDeck < 0 || mResolvedDeck == RustAudioEngine.get().getActiveDeck());
+            return;
+        }
+        RustAudioEngine.get().setFeederActive(false);
+        super.configure(inputFormat, specifiedBufferSize, outputChannels);
+    }
+
+    @Override
+    public boolean supportsFormat(Format format) {
+        if (canIntercept() && (format.pcmEncoding == C.ENCODING_PCM_FLOAT || format.pcmEncoding == C.ENCODING_PCM_16BIT)) {
+            return true;
+        }
+        return super.supportsFormat(format);
+    }
+
+    @Override
+    public @SinkFormatSupport int getFormatSupport(Format format) {
+        if (canIntercept() && (format.pcmEncoding == C.ENCODING_PCM_FLOAT || format.pcmEncoding == C.ENCODING_PCM_16BIT)) {
+            return SINK_FORMAT_SUPPORTED_DIRECTLY;
+        }
+        return super.getFormatSupport(format);
+    }
+
+    @Override
+    public void play() {
+        mPlaying = true;
+        if (mFeedingRust) {
+            RustAudioEngine.get().setDeckPlaying(mResolvedDeck, true);
+            return;
+        }
+        super.play();
+    }
+
+    @Override
+    public void pause() {
+        mPlaying = false;
+        if (mFeedingRust) {
+            RustAudioEngine.get().setDeckPlaying(mResolvedDeck, false);
+            return;
+        }
+        super.pause();
+    }
+
+    @Override
+    public boolean handleBuffer(ByteBuffer buffer, long presentationTimeUs, int encodedAccessUnitCount)
+            throws InitializationException, WriteException {
+        if (!mFeedingRust) {
+            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount);
+        }
+        int remaining = buffer.remaining();
+        if (remaining <= 0) {
+            return true;
+        }
+        int bytesPerFrame = mChannels * (mIsFloat ? 4 : 2);
+        int frames = remaining / bytesPerFrame;
+        if (frames <= 0) {
+            buffer.position(buffer.limit());
+            return true;
+        }
+        RustAudioEngine eng = RustAudioEngine.get();
+        if (eng.deckBufferedMs(mResolvedDeck) > 4_000 || eng.deckFreeFrames(mResolvedDeck) < frames) {
+            return false;
+        }
+        if (mFramesFed == 0) {
+            mBaseAnchorUs = Math.max(0L, presentationTimeUs);
+        }
+        int pushedFrames = eng.pushPcm(mResolvedDeck, buffer, mChannels, mIsFloat);
+        if (pushedFrames <= 0) {
+            return false;
+        }
+        int consumedBytes = pushedFrames * bytesPerFrame;
+        buffer.position(buffer.position() + consumedBytes);
+        mFramesFed += pushedFrames;
+        return !buffer.hasRemaining();
+    }
+
+    @Override
+    public void playToEndOfStream() throws WriteException {
+        if (mFeedingRust) {
+            mEosSent = true;
+            RustAudioEngine.get().setPcmEos(mResolvedDeck, true);
+            return;
+        }
+        super.playToEndOfStream();
+    }
+
+    @Override
+    public boolean isEnded() {
+        if (mFeedingRust) {
+            return mEosSent && RustAudioEngine.get().isDeckEnded(mResolvedDeck);
+        }
+        return super.isEnded();
+    }
+
+    @Override
+    public boolean hasPendingData() {
+        if (mFeedingRust) {
+            return RustAudioEngine.get().deckBufferedMs(mResolvedDeck) > 0;
+        }
+        return super.hasPendingData();
+    }
+
+    @Override
+    public long getCurrentPositionUs(boolean sourceEnded) {
+        if (mFeedingRust) {
+            long bufferedUs = RustAudioEngine.get().deckBufferedMs(mResolvedDeck) * 1000L;
+            long fedUs = (mFramesFed * 1_000_000L) / Math.max(1, mSampleRate);
+            return mBaseAnchorUs + Math.max(0L, fedUs - bufferedUs);
+        }
+        return super.getCurrentPositionUs(sourceEnded);
+    }
+
+    @Override
+    public void flush() {
+        if (mFeedingRust) {
+            mFramesFed = 0;
+            mEosSent = false;
+            RustAudioEngine.get().flushPcmFeeder(mResolvedDeck, mBaseAnchorUs / 1000L);
+            return;
+        }
+        super.flush();
+    }
+
+    @Override
+    public void reset() {
+        mPlaying = false;
+        if (mFeedingRust) {
+            mFeedingRust = false;
+            RustAudioEngine.get().setDeckPlaying(mResolvedDeck, false);
+            RustAudioEngine.get().setFeederActive(false);
+        }
+        super.reset();
+    }
+
+    @Override
+    public void setVolume(float volume) {
+        if (!mFeedingRust) {
+            super.setVolume(volume);
+        }
+    }
+
+    @Override
+    public void setPlaybackParameters(PlaybackParameters playbackParameters) {
+        mPlaybackParams = playbackParameters;
+        if (!mFeedingRust) {
+            super.setPlaybackParameters(playbackParameters);
+        }
+    }
+
+    @Override
+    public PlaybackParameters getPlaybackParameters() {
+        return mFeedingRust ? mPlaybackParams : super.getPlaybackParameters();
+    }
+
+    @Override
+    public void setAudioAttributes(androidx.media3.common.AudioAttributes audioAttributes) {
+        if (!mFeedingRust) {
+            super.setAudioAttributes(audioAttributes);
+        }
+    }
+}

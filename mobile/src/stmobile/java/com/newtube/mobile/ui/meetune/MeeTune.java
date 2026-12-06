@@ -1534,6 +1534,15 @@ public final class MeeTune {
         prefs(context).edit().putBoolean("automix", on).apply();
     }
 
+    /** Native AAudio + Symphonia Dual-Deck Rust Audio Engine for MeeTune audio-only playback (default on). */
+    public static boolean rustAudioEngine(Context context) {
+        return prefs(context).getBoolean("rust_audio_engine", true);
+    }
+
+    public static void setRustAudioEngine(Context context, boolean on) {
+        prefs(context).edit().putBoolean("rust_audio_engine", on).apply();
+    }
+
     /** Changing song by hand eases the old one out and the new one in (on by default). */
     public static boolean smoothSwitch(Context context) {
         return prefs(context).getBoolean("smooth_switch", true);

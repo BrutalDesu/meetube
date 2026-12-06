@@ -55,6 +55,12 @@ public final class HeadphoneEq {
                 && !com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isBitPerfectBypassActive();
     }
 
+    @Nullable
+    public static ParametricEq.Profile activeProfile(Context context) {
+        load(context);
+        return sEqProfile != null ? sEqProfile.copy() : null;
+    }
+
     /** Saves and applies a ParametricEQ.txt; false (nothing changed) when it holds no filter. */
     public static boolean set(Context context, String name, String parametricEq) {
         Profile profile = Profile.parse(parametricEq);

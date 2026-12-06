@@ -86,6 +86,26 @@ impl SpectrumAnalyzer {
         self.bands
     }
 
+    /// Processes a block of stereo 64-bit frames directly inside the RT audio engine with zero heap
+    /// allocations and strict idle-DSP gating.
+    pub fn push_stereo_f64_block(&mut self, frames: &[[f64; 2]]) {
+        if frames.is_empty() {
+            return;
+        }
+        if !self.is_active() {
+            self.reset();
+            return;
+        }
+        let mut sum = [0.0f64; SPECTRUM_BANDS];
+        for s in frames {
+            self.push_frame_sum(0.5 * (s[0] + s[1]), &mut sum);
+        }
+        let inv_frames = 1.0 / (frames.len() as f64);
+        for b in 0..SPECTRUM_BANDS {
+            self.bands[b] = (sum[b] * inv_frames).sqrt() as f32;
+        }
+    }
+
     #[inline]
     fn push_frame_sum(&mut self, mix: f64, sum: &mut [f64; SPECTRUM_BANDS]) {
         for b in 0..SPECTRUM_BANDS {

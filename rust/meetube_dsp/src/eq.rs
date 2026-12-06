@@ -808,6 +808,50 @@ impl ParametricEqProcessor {
         }
     }
 
+    #[inline]
+    pub fn is_quiet_bypass(&mut self) -> bool {
+        if self.target_bypass_wet == 0.0 && self.cur_bypass_wet < 1e-6 {
+            self.cur_bypass_wet = 0.0;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Advances parameter smoothing once per stereo/multichannel frame.
+    #[inline]
+    pub fn step_frame(&mut self) {
+        let num_bands = self.bands.len();
+        if self.block_counter == 0 {
+            let ab = self.alpha_block;
+            let sr = self.sample_rate;
+            for b in &mut self.bands[..num_bands] {
+                b.step_parameters(ab, sr);
+            }
+        }
+        self.block_counter += 1;
+        if self.block_counter >= SUBBLOCK_FRAMES {
+            self.block_counter = 0;
+        }
+        self.cur_preamp_lin += (self.target_preamp_lin - self.cur_preamp_lin) * self.alpha_sample;
+        self.cur_bypass_wet += (self.target_bypass_wet - self.cur_bypass_wet) * self.alpha_sample;
+    }
+
+    /// Processes a single channel sample in full 64-bit floating-point headroom without soft-limiting.
+    /// Call [`Self::step_frame`] once per frame before calling this per channel.
+    #[inline]
+    pub fn process_sample_f64_raw(&mut self, channel: usize, raw: f64) -> f64 {
+        let dry = if raw.is_finite() { raw } else { 0.0 };
+        if self.cur_bypass_wet == 0.0 && self.target_bypass_wet == 0.0 {
+            return dry;
+        }
+        let mut x = dry * self.cur_preamp_lin;
+        for b in &mut self.bands {
+            x = b.process_sample(channel, x);
+        }
+        dry + (x - dry) * self.cur_bypass_wet
+    }
+
     /// Snaps smoother state directly to target (useful on initial creation or tests).
     pub fn snap_smoothing(&mut self) {
         self.cur_preamp_lin = self.target_preamp_lin;

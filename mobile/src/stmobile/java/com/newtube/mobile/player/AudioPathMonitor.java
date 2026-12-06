@@ -29,6 +29,12 @@ public final class AudioPathMonitor {
     private static volatile boolean sUsbHighRate;
     private static volatile boolean sBitPerfect;
 
+    private static volatile boolean sRustEngineActive;
+    private static volatile int sRustOutputRateHz;
+    private static volatile String sRustDeckCodec = "";
+    private static volatile int sRustDeckRateHz;
+    private static volatile int sRustDeckBits;
+
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final CopyOnWriteArrayList<Runnable> LISTENERS = new CopyOnWriteArrayList<>();
 
@@ -53,6 +59,27 @@ public final class AudioPathMonitor {
 
     public static void clearAddonStreamHint() {
         setAddonStreamHint(null, 0, 0);
+    }
+
+    public static void setRustEngineStatus(
+            boolean active, int aaudioRateHz, @Nullable String codec, int deckRateHz, int bitDepth) {
+        boolean changed = sRustEngineActive != active
+                || sRustOutputRateHz != aaudioRateHz
+                || sRustDeckRateHz != deckRateHz
+                || sRustDeckBits != bitDepth
+                || !String.valueOf(sRustDeckCodec).equals(String.valueOf(codec != null ? codec : ""));
+        sRustEngineActive = active;
+        sRustOutputRateHz = Math.max(0, aaudioRateHz);
+        sRustDeckCodec = codec != null ? codec.trim().toUpperCase(Locale.US) : "";
+        sRustDeckRateHz = Math.max(0, deckRateHz);
+        sRustDeckBits = Math.max(0, bitDepth);
+        if (changed) {
+            notifyListeners();
+        }
+    }
+
+    public static void clearRustEngineStatus() {
+        setRustEngineStatus(false, 0, null, 0, 0);
     }
 
     public static void onInputFormatChanged(@Nullable Format format) {
@@ -80,6 +107,33 @@ public final class AudioPathMonitor {
     }
 
     public static String badge() {
+        if (sRustEngineActive && !sBitPerfect) {
+            String codec = !sAddonOverrideCodec.isEmpty() ? sAddonOverrideCodec
+                    : (!sRustDeckCodec.isEmpty() ? sRustDeckCodec : sSourceCodec);
+            int rateHz = sRustDeckRateHz > 0 ? sRustDeckRateHz
+                    : (sAddonOverrideRateHz > 0 ? sAddonOverrideRateHz : sRustOutputRateHz);
+            int bitDepth = sRustDeckBits > 0 ? sRustDeckBits : sAddonOverrideBitDepth;
+            StringBuilder rust = new StringBuilder();
+            if (!codec.isEmpty()) {
+                rust.append(codec);
+            }
+            if (rateHz > 0) {
+                if (rust.length() > 0) rust.append(" \u2022 ");
+                rust.append(formatSampleRate(rateHz));
+            }
+            if (bitDepth > 0) {
+                if (rust.length() > 0) rust.append(" \u2022 ");
+                rust.append(bitDepth).append("-bit");
+            }
+            if (rust.length() > 0) {
+                rust.append(" \u2192 ");
+            }
+            rust.append("Rust Engine \u2022 AAudio Float");
+            if (sRustOutputRateHz > 0 && sRustOutputRateHz != rateHz) {
+                rust.append(" (").append(formatSampleRate(sRustOutputRateHz)).append(")");
+            }
+            return rust.toString();
+        }
         String codec = !sAddonOverrideCodec.isEmpty() ? sAddonOverrideCodec : sSourceCodec;
         int rateHz = sSinkRateHz > 0 ? sSinkRateHz
                 : (sSourceRateHz > 0 ? sSourceRateHz : sAddonOverrideRateHz);

@@ -1123,3 +1123,824 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeSpectrumP
     }
     JNI_TRUE
 }
+
+// =========================================================================
+// Dual-Deck Rust Audio Engine (AAudio + Symphonia + 64-bit Master DSP + AutoMix)
+// =========================================================================
+
+use crate::automix::MixMode;
+use crate::bs2b::Bs2bMode;
+use crate::engine::DualDeckEngine;
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineCreate(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jlong {
+    Box::into_raw(Box::new(DualDeckEngine::new())) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineDestroy(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        unsafe {
+            drop(Box::from_raw(handle as *mut DualDeckEngine));
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineIsAAudioSupported(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    if crate::aaudio::is_supported() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineStartOutput(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    sample_rate: jint,
+    device_id: jint,
+) -> jboolean {
+    if handle == 0 {
+        return JNI_FALSE;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    if eng.start_output(sample_rate, device_id) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEnginePauseOutput(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.pause_output();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineRouteDevice(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    sample_rate: jint,
+    device_id: jint,
+) -> jboolean {
+    if handle == 0 {
+        return JNI_FALSE;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    if eng.route_device(sample_rate, device_id) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSetMasterPlaying(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    playing: jboolean,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.set_master_playing(playing == JNI_TRUE);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSetActiveDeck(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    play_immediately: jboolean,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.set_active_deck(deck.max(0) as usize, play_immediately == JNI_TRUE);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineLoadFd(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    fd: jint,
+    ext_hint: JString,
+    auto_play: jboolean,
+) -> jboolean {
+    if handle == 0 || fd < 0 {
+        return JNI_FALSE;
+    }
+    let hint: String = env
+        .get_string(&ext_hint)
+        .map(|s| s.into())
+        .unwrap_or_default();
+    let _ = (&handle, &deck, &fd, &hint, &auto_play);
+    #[cfg(unix)]
+    {
+        let eng = unsafe { &*(handle as *const DualDeckEngine) };
+        eng.load_deck_fd(deck.max(0) as usize, fd, &hint, auto_play == JNI_TRUE);
+        return JNI_TRUE;
+    }
+    #[cfg(not(unix))]
+    JNI_FALSE
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineLoadPath(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    path: JString,
+    ext_hint: JString,
+    auto_play: jboolean,
+) -> jboolean {
+    if handle == 0 {
+        return JNI_FALSE;
+    }
+    let Ok(p_str) = env.get_string(&path) else {
+        return JNI_FALSE;
+    };
+    let path_s: String = p_str.into();
+    let hint: String = env
+        .get_string(&ext_hint)
+        .map(|s| s.into())
+        .unwrap_or_default();
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.load_deck_path(deck.max(0) as usize, &path_s, &hint, auto_play == JNI_TRUE);
+    JNI_TRUE
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineOpenPipe(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    ext_hint: JString,
+    auto_play: jboolean,
+) {
+    if handle == 0 {
+        return;
+    }
+    let hint: String = env
+        .get_string(&ext_hint)
+        .map(|s| s.into())
+        .unwrap_or_default();
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.open_deck_pipe(deck.max(0) as usize, &hint, auto_play == JNI_TRUE);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEnginePushPipeBytes(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    bytes: JByteArray,
+    len: jint,
+) {
+    if handle == 0 || len <= 0 {
+        return;
+    }
+    let len_u = len as usize;
+    let Ok(arr_len) = env.get_array_length(&bytes) else {
+        return;
+    };
+    if (arr_len as usize) < len_u {
+        return;
+    }
+    let mut tmp = vec![0u8; len_u];
+    let signed = unsafe { std::slice::from_raw_parts_mut(tmp.as_mut_ptr() as *mut i8, len_u) };
+    if env.get_byte_array_region(&bytes, 0, signed).is_ok() {
+        let eng = unsafe { &*(handle as *const DualDeckEngine) };
+        eng.push_pipe_bytes(deck.max(0) as usize, &tmp);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineFinishPipe(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.finish_pipe(deck.max(0) as usize);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineOpenPcmFeeder(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    sample_rate: jint,
+    channels: jint,
+    duration_ms: jlong,
+    auto_play: jboolean,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.open_pcm_feeder(
+        deck.max(0) as usize,
+        sample_rate,
+        channels,
+        duration_ms.max(0) as u64,
+        auto_play == JNI_TRUE,
+    );
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEnginePushPcmDirect(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    buf: JByteBuffer,
+    pos: jint,
+    len_bytes: jint,
+    channels: jint,
+    is_float: jboolean,
+) -> jint {
+    if handle == 0 || pos < 0 || len_bytes <= 0 {
+        return 0;
+    }
+    let Ok(ptr) = env.get_direct_buffer_address(&buf) else {
+        return 0;
+    };
+    let Ok(cap) = env.get_direct_buffer_capacity(&buf) else {
+        return 0;
+    };
+    let start = pos as usize;
+    let len_u = len_bytes as usize;
+    if start.saturating_add(len_u) > cap {
+        return 0;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(ptr.add(start), len_u) };
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    let ch = channels.max(1) as usize;
+    let d = deck.max(0) as usize;
+    if is_float == JNI_TRUE {
+        let count = len_u / 4;
+        if count == 0 {
+            return 0;
+        }
+        // Fast aligned f32 slice view if aligned, else temporary convert
+        if (slice.as_ptr() as usize) % std::mem::align_of::<f32>() == 0 && cfg!(target_endian = "little") {
+            let floats = unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const f32, count) };
+            eng.push_pcm_f32(d, floats, ch) as jint
+        } else {
+            let mut floats = Vec::with_capacity(count);
+            for chunk in slice.chunks_exact(4) {
+                floats.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+            }
+            eng.push_pcm_f32(d, &floats, ch) as jint
+        }
+    } else {
+        eng.push_pcm_i16_bytes(d, slice, ch) as jint
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEnginePushPcmBytes(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    bytes: JByteArray,
+    len_bytes: jint,
+    channels: jint,
+    is_float: jboolean,
+) -> jint {
+    if handle == 0 || len_bytes <= 0 {
+        return 0;
+    }
+    let len_u = len_bytes as usize;
+    let Ok(arr_len) = env.get_array_length(&bytes) else {
+        return 0;
+    };
+    if (arr_len as usize) < len_u {
+        return 0;
+    }
+    let mut tmp = vec![0u8; len_u];
+    let signed = unsafe { std::slice::from_raw_parts_mut(tmp.as_mut_ptr() as *mut i8, len_u) };
+    if env.get_byte_array_region(&bytes, 0, signed).is_err() {
+        return 0;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    let ch = channels.max(1) as usize;
+    let d = deck.max(0) as usize;
+    if is_float == JNI_TRUE {
+        let mut floats = Vec::with_capacity(len_u / 4);
+        for chunk in tmp.chunks_exact(4) {
+            floats.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+        }
+        eng.push_pcm_f32(d, &floats, ch) as jint
+    } else {
+        eng.push_pcm_i16_bytes(d, &tmp, ch) as jint
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSetPcmEos(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    eos: jboolean,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.set_pcm_eos(deck.max(0) as usize, eos == JNI_TRUE);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineFlushPcm(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    new_pos_ms: jlong,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.flush_pcm_feeder(deck.max(0) as usize, new_pos_ms.max(0) as u64);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSeekDeck(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    pos_ms: jlong,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.seek_deck(deck.max(0) as usize, pos_ms.max(0) as u64);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSetDeckPlaying(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    playing: jboolean,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.set_deck_playing(deck.max(0) as usize, playing == JNI_TRUE);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineStopDeck(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.stop_deck(deck.max(0) as usize);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineDeckFreeFrames(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+) -> jint {
+    if handle == 0 {
+        return 0;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.deck_free_frames(deck.max(0) as usize) as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineDeckBufferedMs(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+) -> jlong {
+    if handle == 0 {
+        return 0;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.deck_buffered_ms(deck.max(0) as usize) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineDeckPositionMs(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+) -> jlong {
+    if handle == 0 {
+        return 0;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.deck_position_ms(deck.max(0) as usize) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineDeckDurationMs(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+) -> jlong {
+    if handle == 0 {
+        return 0;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.deck_duration_ms(deck.max(0) as usize) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineDeckIsEnded(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+) -> jboolean {
+    if handle == 0 {
+        return JNI_FALSE;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    if eng.deck_is_eos(deck.max(0) as usize) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineDeckIsFailed(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+) -> jboolean {
+    if handle == 0 {
+        return JNI_FALSE;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    if eng.deck_is_failed(deck.max(0) as usize) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineDeckBeatInfo(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    deck: jint,
+    out6: JDoubleArray,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    let info = eng.deck_beat_info(deck.max(0) as usize);
+    let data = [
+        info.bpm,
+        info.first_beat_ms,
+        info.strength,
+        info.silence_start_ms as f64,
+        info.silence_end_ms as f64,
+        info.duration_ms as f64,
+    ];
+    if env.get_array_length(&out6).unwrap_or(0) >= 6 {
+        let _ = env.set_double_array_region(&out6, 0, &data);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSetMixConfig(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    mode: jint,
+    window_ms: jlong,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.set_mix_config(MixMode::from_i32(mode), window_ms.max(1000) as u64);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineTriggerMix(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    target_deck: jint,
+    cue_ms_override: jlong,
+) -> jboolean {
+    if handle == 0 {
+        return JNI_FALSE;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    if eng.trigger_mix_to(target_deck.max(0) as usize, cue_ms_override) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineApplyHeadphoneEq(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    preamp_db: jdouble,
+    auto_preamp: jboolean,
+    bypassed: jboolean,
+    enabled: JBooleanArray,
+    types: JIntArray,
+    freqs_hz: JDoubleArray,
+    gains_db: JDoubleArray,
+    qs: JDoubleArray,
+) {
+    if handle == 0 {
+        return;
+    }
+    let profile = read_profile_from_jni(
+        &env,
+        preamp_db,
+        auto_preamp,
+        bypassed,
+        &enabled,
+        &types,
+        &freqs_hz,
+        &gains_db,
+        &qs,
+    );
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.apply_headphone_eq(&profile);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineApplyUserPeq(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    preamp_db: jdouble,
+    auto_preamp: jboolean,
+    bypassed: jboolean,
+    enabled: JBooleanArray,
+    types: JIntArray,
+    freqs_hz: JDoubleArray,
+    gains_db: JDoubleArray,
+    qs: JDoubleArray,
+) {
+    if handle == 0 {
+        return;
+    }
+    let profile = read_profile_from_jni(
+        &env,
+        preamp_db,
+        auto_preamp,
+        bypassed,
+        &enabled,
+        &types,
+        &freqs_hz,
+        &gains_db,
+        &qs,
+    );
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.apply_user_peq(&profile);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSetBs2b(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    mode: jint,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.set_bs2b_mode(Bs2bMode::from_i32(mode));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSetLufs(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    enabled: jboolean,
+    target_lufs: jdouble,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.set_lufs(enabled == JNI_TRUE, target_lufs);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineLoadIrWav(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    wav_bytes: JByteArray,
+) -> jboolean {
+    if handle == 0 {
+        return JNI_FALSE;
+    }
+    let Ok(len) = env.get_array_length(&wav_bytes) else {
+        return JNI_FALSE;
+    };
+    if len <= 0 || len > 16 * 1024 * 1024 {
+        return JNI_FALSE;
+    }
+    let len_u = len as usize;
+    let mut buf = vec![0u8; len_u];
+    let signed = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut i8, len_u) };
+    if env.get_byte_array_region(&wav_bytes, 0, signed).is_err() {
+        return JNI_FALSE;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    if eng.load_ir_wav(&buf) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSetIrParams(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    enabled: jboolean,
+    wet_mix: jdouble,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.set_ir_params(enabled == JNI_TRUE, wet_mix);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineClearIr(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.clear_ir();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSetSpatial(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    amount: f32,
+    bass: f32,
+    wide: f32,
+    enabled: jboolean,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.set_spatial(amount, bass, wide, enabled == JNI_TRUE);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineSetVolumeBalance(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    volume: f32,
+    balance: f32,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    eng.set_volume_balance(volume, balance);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEngineCopySpectrum(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    out_bands: JFloatArray,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    let mut bands = [0.0f32; SPECTRUM_BANDS];
+    eng.copy_spectrum_bands(&mut bands);
+    if env.get_array_length(&out_bands).unwrap_or(0) >= SPECTRUM_BANDS as jint {
+        let _ = env.set_float_array_region(&out_bands, 0, &bands);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEnginePollStatus(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    out_longs: jni::objects::JLongArray,
+    out_doubles: JDoubleArray,
+) {
+    if handle == 0 {
+        return;
+    }
+    let eng = unsafe { &*(handle as *const DualDeckEngine) };
+    let st = eng.status_snapshot();
+    let longs: [jlong; 14] = [
+        st.active_deck as jlong,
+        if st.is_playing { 1 } else { 0 },
+        if st.mix_active { 1 } else { 0 },
+        if st.beatmatched { 1 } else { 0 },
+        st.mix_mode as jlong,
+        st.handoff_seq as jlong,
+        st.sample_rate as jlong,
+        st.pos_ms as jlong,
+        st.dur_ms as jlong,
+        st.buffered_ms as jlong,
+        st.deck_sample_rate as jlong,
+        st.deck_bits as jlong,
+        st.deck_codec_code as jlong,
+        if st.aaudio_open { 1 } else { 0 },
+    ];
+    let doubles: [jdouble; 4] = [
+        st.matched_bpm,
+        st.mix_progress as f64,
+        st.lufs_db,
+        st.lufs_gain_db,
+    ];
+    if env.get_array_length(&out_longs).unwrap_or(0) >= 14 {
+        let _ = env.set_long_array_region(&out_longs, 0, &longs);
+    }
+    if env.get_array_length(&out_doubles).unwrap_or(0) >= 4 {
+        let _ = env.set_double_array_region(&out_doubles, 0, &doubles);
+    }
+}

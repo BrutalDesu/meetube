@@ -108,6 +108,7 @@ public class Media3PlayerInitializer {
     @Nullable private DefaultTrackSelector mPreloadTrackSelector;
     /** MEETUNE(automix): the main player's bass knob. */
     private final BassSwap mBassSwap = new BassSwap();
+    @Nullable private com.newtube.mobile.dsp.RustFeederAudioSink mRustFeederSink;
 
     public Media3PlayerInitializer(Context context) {
         mContext = context.getApplicationContext();
@@ -371,11 +372,11 @@ public class Media3PlayerInitializer {
         mPreloadManagerBuilder = null;
         mPreloadTrackSelector = null;
 
-        DefaultRenderersFactory renderersFactory = new PrerollRenderersFactory(mContext,
-                opusPrerollSkipEnabled(), mBassSwap)
-                // A blacklisted/failed primary decoder falls back to another instead of erroring
-                // (replaces the legacy BlacklistMediaCodecSelector's job for the common cases).
-                .setEnableDecoderFallback(true);
+        PrerollRenderersFactory renderersFactory = new PrerollRenderersFactory(
+                mContext, opusPrerollSkipEnabled(), mBassSwap, sink -> mRustFeederSink = sink);
+        // A blacklisted/failed primary decoder falls back to another instead of erroring
+        // (replaces the legacy BlacklistMediaCodecSelector's job for the common cases).
+        renderersFactory.setEnableDecoderFallback(true);
 
         // Media3 1.10.1 leaves both parts of deadline-based playback scheduling disabled. The
         // renderer flag supplies video deadlines on async decoders (the default on API 31+);
@@ -489,11 +490,21 @@ public class Media3PlayerInitializer {
     static final class PrerollRenderersFactory extends DefaultRenderersFactory {
         private final boolean mSkipOpusPreroll;
         private final BassSwap mBassSwap;
+        @Nullable private final java.util.function.Consumer<com.newtube.mobile.dsp.RustFeederAudioSink> mSinkConsumer;
 
         PrerollRenderersFactory(Context context, boolean skipOpusPreroll, BassSwap bassSwap) {
+            this(context, skipOpusPreroll, bassSwap, null);
+        }
+
+        PrerollRenderersFactory(
+                Context context,
+                boolean skipOpusPreroll,
+                BassSwap bassSwap,
+                @Nullable java.util.function.Consumer<com.newtube.mobile.dsp.RustFeederAudioSink> sinkConsumer) {
             super(context);
             mSkipOpusPreroll = skipOpusPreroll;
             mBassSwap = bassSwap;
+            mSinkConsumer = sinkConsumer;
             setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON);
         }
 
@@ -533,7 +544,7 @@ public class Media3PlayerInitializer {
             boolean useFloat = AudioPreferences.isFloatOutputEnabled(context)
                     && !com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isEnabled(context);
             // MEETUNE: wrapped to ask a USB DAC for bit-perfect or Hi-Res mixer output of each song's format
-            return com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.wrap(context,
+            androidx.media3.exoplayer.audio.AudioSink baseSink = com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.wrap(context,
                     new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput || useFloat)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
@@ -548,6 +559,13 @@ public class Media3PlayerInitializer {
                             com.newtube.mobile.ui.meetune.MeeTuneSpatial.processor(context),
                             mBassSwap.processor()}) // MEETUNE(automix)
                     .build());
+            if (mSinkConsumer != null) {
+                com.newtube.mobile.dsp.RustFeederAudioSink rustSink =
+                        new com.newtube.mobile.dsp.RustFeederAudioSink(context, baseSink, -1);
+                mSinkConsumer.accept(rustSink);
+                return rustSink;
+            }
+            return baseSink;
         }
 
         @Override
@@ -612,6 +630,11 @@ public class Media3PlayerInitializer {
     /** MEETUNE(automix): the main player's bass knob. */
     public BassSwap getBassSwap() {
         return mBassSwap;
+    }
+
+    @Nullable
+    public com.newtube.mobile.dsp.RustFeederAudioSink getRustFeederSink() {
+        return mRustFeederSink;
     }
 
     /** Valid after createPlayer; the controller owns and releases the built manager. */

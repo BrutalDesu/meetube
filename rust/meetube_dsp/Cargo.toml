@@ -10,6 +10,9 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 jni = "0.21"
+symphonia = { version = "0.5.4", default-features = false, features = ["flac", "pcm", "wav", "mp3", "ogg", "vorbis", "aac", "alac", "isomp4", "mkv", "opt-simd"] }
+rustfft = "6.4.1"
+lofty = { version = "0.26.0", default-features = false }
 
 [profile.release]
 opt-level = 3

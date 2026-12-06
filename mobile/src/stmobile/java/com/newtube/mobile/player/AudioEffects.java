@@ -202,6 +202,7 @@ public final class AudioEffects {
         AudioEffects current = sCurrent;
         if (current != null) {
             current.mSetPlayerVolume.accept(volume);
+            com.newtube.mobile.dsp.RustAudioEngine.get().syncVolumeBalance(current.mContext);
         }
     }
 
@@ -210,6 +211,7 @@ public final class AudioEffects {
         AudioEffects current = sCurrent;
         if (current != null) {
             current.syncSystemDsp();
+            com.newtube.mobile.dsp.RustAudioEngine.get().syncDsp(current.mContext);
         }
     }
 

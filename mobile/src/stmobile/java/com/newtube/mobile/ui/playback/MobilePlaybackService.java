@@ -108,6 +108,30 @@ public class MobilePlaybackService extends Service {
     private boolean mReattaching;
     /** MEETUBE(issue #121): told of a play from outside the screen (see {@link #notifyPlayClicked}). */
     @Nullable private Runnable mOnExternalPlay;
+    private final com.newtube.mobile.dsp.RustAudioEngine.DirectListener mRustDirectListener =
+            new com.newtube.mobile.dsp.RustAudioEngine.DirectListener() {
+                @Override public void onDirectPlayingChanged(boolean playing) {
+                    Utils.post(() -> {
+                        syncSession();
+                        if (mNotificationManager != null) mNotificationManager.invalidate();
+                    });
+                }
+                @Override public void onDirectPrepared(long durationMs) {
+                    Utils.post(() -> {
+                        syncSession();
+                        if (mNotificationManager != null) mNotificationManager.invalidate();
+                    });
+                }
+                @Override public void onDirectEnded() {
+                    Utils.post(() -> {
+                        syncSession();
+                        if (mNotificationManager != null) mNotificationManager.invalidate();
+                    });
+                }
+                @Override public void onDirectError(String reason) { }
+                @Override public void onAutoMixHandoff(int newActiveDeck) { }
+                @Override public void onMixStateChanged(com.newtube.mobile.dsp.RustAudioEngine.MixSnapshot snapshot) { }
+            };
 
     private final NotificationArtwork<Bitmap> mArtwork = new NotificationArtwork<>();
     // Held so it can be cleared from Glide on release (avoids the leaked SIZE_ORIGINAL target).
@@ -192,15 +216,85 @@ public class MobilePlaybackService extends Service {
         }
 
         @Override
+        public boolean isPlaying() {
+            if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                return com.newtube.mobile.dsp.RustAudioEngine.get().isDirectPlaying();
+            }
+            return super.isPlaying();
+        }
+
+        @Override
+        public boolean getPlayWhenReady() {
+            if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                return com.newtube.mobile.dsp.RustAudioEngine.get().isDirectPlaying();
+            }
+            return super.getPlayWhenReady();
+        }
+
+        @Override
+        public int getPlaybackState() {
+            if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                return Player.STATE_READY;
+            }
+            return super.getPlaybackState();
+        }
+
+        @Override
+        public long getCurrentPosition() {
+            if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                return com.newtube.mobile.dsp.RustAudioEngine.get().getPositionMs();
+            }
+            return super.getCurrentPosition();
+        }
+
+        @Override
+        public long getDuration() {
+            if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                long dur = com.newtube.mobile.dsp.RustAudioEngine.get().getDurationMs();
+                return dur > 0 ? dur : androidx.media3.common.C.TIME_UNSET;
+            }
+            return super.getDuration();
+        }
+
+        @Override
+        public long getBufferedPosition() {
+            if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                return com.newtube.mobile.dsp.RustAudioEngine.get().getPositionMs()
+                        + com.newtube.mobile.dsp.RustAudioEngine.get().getBufferedMs();
+            }
+            return super.getBufferedPosition();
+        }
+
+        @Override
         public void play() {
+            if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                com.newtube.mobile.dsp.RustAudioEngine.get().setPlayWhenReady(true);
+                notifyPlayClicked();
+                return;
+            }
             super.play();
             notifyPlayClicked();
         }
 
         @Override
         public void pause() {
+            if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                com.newtube.mobile.dsp.RustAudioEngine.get().setPlayWhenReady(false);
+                notifyPauseClicked();
+                return;
+            }
             com.newtube.mobile.player.Media3PlayerController.pause(getWrappedPlayer());
             notifyPauseClicked();
+        }
+
+        @Override
+        public void seekTo(long positionMs) {
+            if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                com.newtube.mobile.dsp.RustAudioEngine.get().seekTo(positionMs);
+                syncSession();
+                return;
+            }
+            super.seekTo(positionMs);
         }
 
         /**
@@ -332,7 +426,9 @@ public class MobilePlaybackService extends Service {
 
             @Override
             public void onPlay() {
-                if (mPlayer != null) {
+                if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                    com.newtube.mobile.dsp.RustAudioEngine.get().setPlayWhenReady(true);
+                } else if (mPlayer != null) {
                     mPlayer.setPlayWhenReady(true);
                 }
                 // Lock screen / headset / Android Auto reach the session, not the notification's
@@ -342,7 +438,9 @@ public class MobilePlaybackService extends Service {
 
             @Override
             public void onPause() {
-                if (mPlayer != null) {
+                if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                    com.newtube.mobile.dsp.RustAudioEngine.get().setPlayWhenReady(false);
+                } else if (mPlayer != null) {
                     com.newtube.mobile.player.Media3PlayerController.pause(mPlayer);
                 }
                 notifyPauseClicked();
@@ -350,7 +448,10 @@ public class MobilePlaybackService extends Service {
 
             @Override
             public void onSeekTo(long pos) {
-                if (mPlayer != null) {
+                if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+                    com.newtube.mobile.dsp.RustAudioEngine.get().seekTo(pos);
+                    syncSession();
+                } else if (mPlayer != null) {
                     mPlayer.seekTo(pos);
                 }
             }
@@ -402,6 +503,7 @@ public class MobilePlaybackService extends Service {
             }
         };
         player.addListener(mSessionSyncListener);
+        com.newtube.mobile.dsp.RustAudioEngine.get().addListener(mRustDirectListener);
         syncSession();
 
         mNotificationManager = new PlayerNotificationManager.Builder(
@@ -474,8 +576,10 @@ public class MobilePlaybackService extends Service {
                             // foreground grant and the service alive (see attachPlayer).
                             return;
                         }
-                        if (!dismissedByUser && mPlayer != null && mPlayer.getPlayWhenReady()
-                                && mPlayer.getPlaybackState() == Player.STATE_IDLE) {
+                        if (!dismissedByUser && ((com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()
+                                && com.newtube.mobile.dsp.RustAudioEngine.get().isDirectPlaying())
+                                || (mPlayer != null && mPlayer.getPlayWhenReady()
+                                && mPlayer.getPlaybackState() == Player.STATE_IDLE))) {
                             // MEETUBE(issue #285): a song change empties the player for a moment and media3
                             // cancels the notification. Dropping foreground here lost the while-in-use grant,
                             // the next song's startForeground was refused, and Android 17 silenced it. Keep
@@ -528,6 +632,7 @@ public class MobilePlaybackService extends Service {
         if (mPlayer != null && mSessionSyncListener != null) {
             mPlayer.removeListener(mSessionSyncListener);
         }
+        com.newtube.mobile.dsp.RustAudioEngine.get().removeListener(mRustDirectListener);
         mSessionSyncListener = null;
         if (mMediaSession != null) {
             NowPlayingWidget.sSession = null; // MEETUBE(widget)
@@ -563,8 +668,9 @@ public class MobilePlaybackService extends Service {
      */
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        if (mPlayer == null || !mPlayer.getPlayWhenReady()
-                || mPlayer.getPlaybackState() == Player.STATE_ENDED) {
+        if (!com.newtube.mobile.dsp.RustAudioEngine.get().isDirectPlaying()
+                && (mPlayer == null || !mPlayer.getPlayWhenReady()
+                || mPlayer.getPlaybackState() == Player.STATE_ENDED)) {
             mDemoteHandler.removeCallbacks(mDemote);
             releaseInternal(true);
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
@@ -583,6 +689,21 @@ public class MobilePlaybackService extends Service {
     /** Push the current player state + metadata into the (lock-screen) media session. */
     private void syncSession() {
         if (mMediaSession == null || mPlayer == null) {
+            return;
+        }
+
+        if (com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()) {
+            boolean directPlaying = com.newtube.mobile.dsp.RustAudioEngine.get().isDirectPlaying();
+            int state = directPlaying ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
+            long pos = com.newtube.mobile.dsp.RustAudioEngine.get().getPositionMs();
+            long buf = pos + com.newtube.mobile.dsp.RustAudioEngine.get().getBufferedMs();
+            mMediaSession.setPlaybackState(new PlaybackStateCompat.Builder()
+                    .setActions(SESSION_ACTIONS)
+                    .setState(state, pos, 1.0f)
+                    .setBufferedPosition(buf)
+                    .build());
+            mMediaSession.setMetadata(buildMetadata());
+            syncWidget(directPlaying);
             return;
         }
 
@@ -624,8 +745,14 @@ public class MobilePlaybackService extends Service {
                 mArtwork.get(artworkUrl(video)), playing, mContentIntent);
         // MEETUNE(resume, widgets): a MeeTune song is kept with where it is, for after the app closes.
         if (com.newtube.mobile.ui.meetune.MeeTune.isMusic(video)) {
+            long pos = com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()
+                    ? com.newtube.mobile.dsp.RustAudioEngine.get().getPositionMs()
+                    : mPlayer.getCurrentPosition();
+            long dur = com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()
+                    ? com.newtube.mobile.dsp.RustAudioEngine.get().getDurationMs()
+                    : mPlayer.getDuration();
             com.newtube.mobile.ui.meetune.MeeTune.saveResume(getApplicationContext(), video,
-                    mPlayer.getCurrentPosition(), mPlayer.getDuration(), playing);
+                    pos, dur, playing);
             com.newtube.mobile.ui.meetune.MeeTuneWidget.show(getApplicationContext(), Helpers.toString(video.getTitleFull()),
                     video.getAuthor(), mArtwork.get(artworkUrl(video)), playing, mContentIntent);
         } else {
@@ -652,7 +779,9 @@ public class MobilePlaybackService extends Service {
         }
         // Duration for the lock-screen / media-control scrubber. The player returns C.TIME_UNSET
         // (negative) until the timeline is known, so only publish a real positive duration.
-        long durationMs = mPlayer != null ? mPlayer.getDuration() : 0;
+        long durationMs = com.newtube.mobile.dsp.RustAudioEngine.get().isDirectActive()
+                ? com.newtube.mobile.dsp.RustAudioEngine.get().getDurationMs()
+                : (mPlayer != null ? mPlayer.getDuration() : 0);
         if (durationMs > 0) {
             builder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs);
         }

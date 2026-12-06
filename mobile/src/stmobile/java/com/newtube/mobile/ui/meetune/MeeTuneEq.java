@@ -45,8 +45,17 @@ public final class MeeTuneEq {
 
     /** Each band's loudness in the last audio buffer (the player's glowing bars beat with them). */
     public static void bands(float[] out) {
+        com.newtube.mobile.dsp.RustAudioEngine.get().pollSpectrumForUi();
         synchronized (sBands) {
             System.arraycopy(sBands, 0, out, 0, Math.min(BANDS, out.length));
+        }
+    }
+
+    /** Updates the shared 10-band visualizer array from native Rust engine output. */
+    public static void updateExternalSpectrum(float[] bands) {
+        if (bands == null) return;
+        synchronized (sBands) {
+            System.arraycopy(bands, 0, sBands, 0, Math.min(BANDS, bands.length));
         }
     }
 
@@ -98,7 +107,7 @@ public final class MeeTuneEq {
     }
 
     /** -1 (left only) .. 0 (centre) .. 1 (right only). */
-    static float balance(Context context) {
+    public static float balance(Context context) {
         return Math.max(-1f, Math.min(1f, prefs(context).getFloat("eq_balance", 0f)));
     }
 
@@ -106,6 +115,7 @@ public final class MeeTuneEq {
         float clamped = Math.max(-1f, Math.min(1f, balance));
         prefs(context).edit().putFloat("eq_balance", clamped).apply();
         sBalance = clamped;
+        com.newtube.mobile.dsp.RustAudioEngine.get().syncVolumeBalance(context);
     }
 
     private static final class Processor extends BaseAudioProcessor {

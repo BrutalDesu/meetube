@@ -313,6 +313,107 @@ impl SpatialProcessor {
         needed
     }
 
+    /// Processes a single stereo sample in the 64-bit dual-deck master DSP bus without premature
+    /// output clipping (the master bus applies LUFS normalization and soft limiting downstream).
+    #[inline]
+    pub fn process_stereo_f64(
+        &mut self,
+        l_in: f64,
+        r_in: f64,
+        amount_goal: f32,
+        bass_goal: f32,
+        wide_goal: f32,
+        music_playing: bool,
+    ) -> [f64; 2] {
+        let goal = if music_playing { amount_goal.max(0.0) } else { 0.0 };
+        let b_goal = if music_playing { bass_goal } else { 0.0 };
+        let w_goal = if music_playing { wide_goal } else { 0.0 };
+        if goal == 0.0
+            && self.wet < 1e-4
+            && b_goal == 0.0
+            && self.bass_wet < 1e-4
+            && w_goal == 0.0
+            && self.wide_wet < 1e-4
+        {
+            self.wet = 0.0;
+            self.bass_wet = 0.0;
+            self.wide_wet = 0.0;
+            return [l_in, r_in];
+        }
+
+        self.wet += (goal - self.wet) * self.glide;
+        self.bass_wet += (b_goal - self.bass_wet) * self.glide;
+        self.wide_wet += (w_goal - self.wide_wet) * self.glide;
+
+        let mid_taps = if self.use_44100 { &MID_44100 } else { &MID_48000 };
+        let side_taps = if self.use_44100 { &SIDE_44100 } else { &SIDE_48000 };
+        let delay_len = self.delay_l.len().max(1);
+        let hist_len = self.history.len().max(1);
+
+        let w = self.wet;
+        let mut l = l_in as f32;
+        let mut r = r_in as f32;
+
+        let dp = self.delay_pos % delay_len;
+        self.feed_l += 0.3 * (self.delay_r[dp] - self.feed_l);
+        self.feed_r += 0.3 * (self.delay_l[dp] - self.feed_r);
+        self.delay_l[dp] = l;
+        self.delay_r[dp] = r;
+        self.delay_pos = if dp + 1 >= delay_len { 0 } else { dp + 1 };
+        if self.wide_wet > 0.0 {
+            let m = (l + r) * 0.5;
+            let s = (l - r) * 1.25;
+            l += ((m + s + 0.2 * self.feed_l) * 0.82 - l) * self.wide_wet;
+            r += ((m - s + 0.2 * self.feed_r) * 0.82 - r) * self.wide_wet;
+        }
+
+        let mut mid = (l + r) * 0.5;
+        let side = (l - r) * 0.5;
+        self.side_low = side + (self.side_low - side) * self.bass_coef;
+        let mut wide = self.side_low + (side - self.side_low) * (1.0 + 0.9 * w);
+
+        let rp = self.ring_pos % HRTF_TAPS;
+        self.mid_ring[rp] = mid;
+        self.mid_ring[rp + HRTF_TAPS] = mid;
+        self.side_ring[rp] = wide;
+        self.side_ring[rp + HRTF_TAPS] = wide;
+        let head = (2.0 * w).min(1.0);
+        if head > 0.0 {
+            let mut hm = 0.0f32;
+            let mut hs = 0.0f32;
+            let base = rp + HRTF_TAPS;
+            for k in 0..HRTF_TAPS {
+                let idx = base - k;
+                hm += mid_taps[k] * self.mid_ring[idx];
+                hs += side_taps[k] * self.side_ring[idx];
+            }
+            mid += (hm - mid) * head;
+            wide += (hs - wide) * head;
+        }
+        self.ring_pos = if rp + 1 >= HRTF_TAPS { 0 } else { rp + 1 };
+
+        self.bass_low = mid + (self.bass_low - mid) * self.low_coef;
+        mid += self.bass_low * BASS_GAIN * self.bass_wet;
+
+        self.room_low = mid + (self.room_low - mid) * self.room_coef;
+        let hp = self.history_pos % hist_len;
+        self.history[hp] = self.room_low;
+        let mut room_l = 0.0f32;
+        let mut room_r = 0.0f32;
+        for t in 0..4 {
+            let il = if hp >= self.taps_l[t] { hp - self.taps_l[t] } else { hp + hist_len - self.taps_l[t] };
+            let ir = if hp >= self.taps_r[t] { hp - self.taps_r[t] } else { hp + hist_len - self.taps_r[t] };
+            room_l += self.history[il] * TAP_GAINS[t];
+            room_r += self.history[ir] * TAP_GAINS[t];
+        }
+        self.history_pos = if hp + 1 >= hist_len { 0 } else { hp + 1 };
+
+        let level = 1.0 / (1.0 + 0.3 * w + 0.3 * self.bass_wet);
+        let out_l = (mid + wide + room_l * 0.6 * w) * level;
+        let out_r = (mid - wide + room_r * 0.6 * w) * level;
+        [out_l as f64, out_r as f64]
+    }
+
     pub fn process_f32_bytes(
         &mut self,
         input_bytes: &[u8],

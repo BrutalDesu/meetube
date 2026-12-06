@@ -230,4 +230,105 @@ public final class MeetubeNative {
             long handle,
             byte[] input, int inLenBytes,
             int channels, boolean isFloat, float[] outBands);
+
+    // -------------------------------------------------------------------------
+    // Dual-Deck Rust Audio Engine (AAudio + Symphonia + 64-bit DSP + AutoMix)
+    // -------------------------------------------------------------------------
+
+    public static native long nativeEngineCreate();
+
+    public static native void nativeEngineDestroy(long handle);
+
+    public static native boolean nativeEngineIsAAudioSupported();
+
+    public static native boolean nativeEngineStartOutput(long handle, int sampleRate, int deviceId);
+
+    public static native void nativeEnginePauseOutput(long handle);
+
+    public static native boolean nativeEngineRouteDevice(long handle, int sampleRate, int deviceId);
+
+    public static native void nativeEngineSetMasterPlaying(long handle, boolean playing);
+
+    public static native void nativeEngineSetActiveDeck(long handle, int deck, boolean playImmediately);
+
+    public static native boolean nativeEngineLoadFd(
+            long handle, int deck, int fd, String extHint, boolean autoPlay);
+
+    public static native boolean nativeEngineLoadPath(
+            long handle, int deck, String path, String extHint, boolean autoPlay);
+
+    public static native void nativeEngineOpenPipe(
+            long handle, int deck, String extHint, boolean autoPlay);
+
+    public static native void nativeEnginePushPipeBytes(
+            long handle, int deck, byte[] bytes, int len);
+
+    public static native void nativeEngineFinishPipe(long handle, int deck);
+
+    public static native void nativeEngineOpenPcmFeeder(
+            long handle, int deck, int sampleRate, int channels, long durationMs, boolean autoPlay);
+
+    public static native int nativeEnginePushPcmDirect(
+            long handle, int deck, ByteBuffer buf, int pos, int lenBytes, int channels, boolean isFloat);
+
+    public static native int nativeEnginePushPcmBytes(
+            long handle, int deck, byte[] bytes, int lenBytes, int channels, boolean isFloat);
+
+    public static native void nativeEngineSetPcmEos(long handle, int deck, boolean eos);
+
+    public static native void nativeEngineFlushPcm(long handle, int deck, long newPosMs);
+
+    public static native void nativeEngineSeekDeck(long handle, int deck, long posMs);
+
+    public static native void nativeEngineSetDeckPlaying(long handle, int deck, boolean playing);
+
+    public static native void nativeEngineStopDeck(long handle, int deck);
+
+    public static native int nativeEngineDeckFreeFrames(long handle, int deck);
+
+    public static native long nativeEngineDeckBufferedMs(long handle, int deck);
+
+    public static native long nativeEngineDeckPositionMs(long handle, int deck);
+
+    public static native long nativeEngineDeckDurationMs(long handle, int deck);
+
+    public static native boolean nativeEngineDeckIsEnded(long handle, int deck);
+
+    public static native boolean nativeEngineDeckIsFailed(long handle, int deck);
+
+    public static native void nativeEngineDeckBeatInfo(long handle, int deck, double[] out6);
+
+    public static native void nativeEngineSetMixConfig(long handle, int mode, long windowMs);
+
+    public static native boolean nativeEngineTriggerMix(long handle, int targetDeck, long cueMsOverride);
+
+    public static native void nativeEngineApplyHeadphoneEq(
+            long handle,
+            double preampDb, boolean autoPreamp, boolean bypassed,
+            boolean[] enabled, int[] types, double[] freqsHz, double[] gainsDb, double[] qs);
+
+    public static native void nativeEngineApplyUserPeq(
+            long handle,
+            double preampDb, boolean autoPreamp, boolean bypassed,
+            boolean[] enabled, int[] types, double[] freqsHz, double[] gainsDb, double[] qs);
+
+    public static native void nativeEngineSetBs2b(long handle, int mode);
+
+    public static native void nativeEngineSetLufs(long handle, boolean enabled, double targetLufs);
+
+    public static native boolean nativeEngineLoadIrWav(long handle, byte[] wavBytes);
+
+    public static native void nativeEngineSetIrParams(long handle, boolean enabled, double wetMix);
+
+    public static native void nativeEngineClearIr(long handle);
+
+    public static native void nativeEngineSetSpatial(
+            long handle, float amount, float bass, float wide, boolean enabled);
+
+    public static native void nativeEngineSetVolumeBalance(long handle, float volume, float balance);
+
+    public static native void nativeEngineCopySpectrum(long handle, float[] outBands);
+
+    public static native void nativeEnginePollStatus(
+            long handle, long[] outLongs14, double[] outDoubles4);
 }

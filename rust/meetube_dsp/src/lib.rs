@@ -1,11 +1,19 @@
+pub mod aaudio;
 pub mod autoeq;
+pub mod automix;
 pub mod beats;
+pub mod bs2b;
+pub mod convolver;
+pub mod engine;
 pub mod eq;
 pub mod hrtf_tables;
 pub mod jni_bridge;
+pub mod lufs;
+pub mod ringbuf;
 pub mod spatial;
 pub mod spectrum;
 pub mod stft;
+pub mod symphonia_decoder;
 
 #[cfg(test)]
 mod tests {

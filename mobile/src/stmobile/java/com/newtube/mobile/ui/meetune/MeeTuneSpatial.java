@@ -73,6 +73,21 @@ public final class MeeTuneSpatial {
         sBass = BASS[level];
         sWide = level == WIDE;
         setAmount(AMOUNTS[level]);
+        com.newtube.mobile.dsp.RustAudioEngine.get().syncDsp(context);
+    }
+
+    public static float currentAmount(Context context) {
+        int level = level(context);
+        return sAmount >= 0f ? sAmount : AMOUNTS[level];
+    }
+
+    public static float currentBass(Context context) {
+        int level = level(context);
+        return sAmount >= 0f ? sBass : BASS[level];
+    }
+
+    public static boolean isWideEnabled(Context context) {
+        return sAmount >= 0f ? sWide : level(context) == WIDE;
     }
 
     static void setWide(boolean on) {

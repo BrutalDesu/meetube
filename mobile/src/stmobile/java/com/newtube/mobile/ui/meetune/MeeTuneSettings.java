@@ -278,6 +278,25 @@ final class MeeTuneSettings {
         // does it, on the session AudioEffects announces. MeeTube's Dolby-track switch stays in its video settings.
         card.addView(divider());
         boolean bitPerfectOn = MeeTuneBitPerfect.isEnabled(mActivity);
+        boolean rustEngineSup = com.newtube.mobile.dsp.RustAudioEngine.isEngineSupported();
+        View rustRow = tip(card, R.drawable.ic_mobile_tune, getString(R.string.meetune_rust_engine),
+                getString(R.string.meetune_rust_engine_summary),
+                MeeTune.rustAudioEngine(mActivity) && rustEngineSup && !bitPerfectOn, false,
+                v -> {
+                    boolean next = !MeeTune.rustAudioEngine(mActivity);
+                    MeeTune.setRustAudioEngine(mActivity, next);
+                    if (!next) {
+                        com.newtube.mobile.dsp.RustAudioEngine.get().stopDirect();
+                    }
+                    rebuild();
+                });
+        if (bitPerfectOn || !rustEngineSup) {
+            rustRow.setEnabled(false);
+            rustRow.setClickable(false);
+            rustRow.setAlpha(0.38f);
+            rustRow.findViewById(R.id.settings_row_switch).setEnabled(false);
+        }
+        card.addView(divider());
         View floatRow = tip(card, R.drawable.ic_mobile_tune, getString(R.string.mobile_settings_hires_float),
                 getString(R.string.mobile_settings_hires_float_summary),
                 com.newtube.mobile.player.AudioPreferences.isFloatOutputEnabled(mActivity) && !bitPerfectOn, false,
