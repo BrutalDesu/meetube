@@ -2,13 +2,16 @@ use jni::objects::{
     JBooleanArray, JByteArray, JByteBuffer, JClass, JDoubleArray, JFloatArray, JIntArray,
     JObjectArray, JString,
 };
-use jni::sys::{jboolean, jdouble, jdoubleArray, jint, jlong, jstring, JNI_TRUE};
+use jni::sys::{jboolean, jdouble, jdoubleArray, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::autoeq::{filter_indices, parse_index_markdown, AutoEqEntry};
-use crate::beats::OnsetsTracker;
+use crate::beats::{is_global_beats_active, set_global_beats_active, OnsetsTracker};
 use crate::eq::{BandSpec, FilterType, ParametricEqProcessor, ParametricEqProfile};
 use crate::spatial::SpatialProcessor;
+use crate::spectrum::{
+    is_global_spectrum_active, set_global_spectrum_active, SpectrumAnalyzer, SPECTRUM_BANDS,
+};
 use crate::stft::FftWorkspace;
 
 pub struct AutoEqCatalog {
@@ -281,6 +284,40 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeBeatsDest
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeBeatsSetActive(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    active: jboolean,
+) {
+    if handle != 0 {
+        let tracker = unsafe { &mut *(handle as *mut OnsetsTracker) };
+        tracker.set_active(active == JNI_TRUE);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeBeatsSetGlobalActive(
+    _env: JNIEnv,
+    _class: JClass,
+    active: jboolean,
+) {
+    set_global_beats_active(active == JNI_TRUE);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeBeatsIsGlobalActive(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    if is_global_beats_active() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeBeatsFeedF32(
     env: JNIEnv,
     _class: JClass,
@@ -291,12 +328,15 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeBeatsFeed
     if handle == 0 || count <= 0 {
         return 0;
     }
+    let tracker = unsafe { &mut *(handle as *mut OnsetsTracker) };
+    if !tracker.is_active() {
+        return tracker.values.len() as jint;
+    }
     let count_u = count as usize;
     let mut buf = vec![0.0f32; count_u];
     if env.get_float_array_region(&samples, 0, &mut buf).is_err() {
         return 0;
     }
-    let tracker = unsafe { &mut *(handle as *mut OnsetsTracker) };
     tracker.feed_f32(&buf);
     tracker.values.len() as jint
 }
@@ -314,6 +354,10 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeBeatsFeed
     if handle == 0 || pos < 0 || len_bytes <= 0 {
         return 0;
     }
+    let tracker = unsafe { &mut *(handle as *mut OnsetsTracker) };
+    if !tracker.is_active() {
+        return tracker.values.len() as jint;
+    }
     let Ok(ptr) = env.get_direct_buffer_address(&buf) else {
         return -1;
     };
@@ -326,7 +370,6 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeBeatsFeed
         return -1;
     }
     let bytes = unsafe { std::slice::from_raw_parts(ptr.add(start), len_u) };
-    let tracker = unsafe { &mut *(handle as *mut OnsetsTracker) };
     tracker.feed_i16_bytes(bytes, channels.max(1) as usize);
     tracker.values.len() as jint
 }
@@ -343,6 +386,10 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeBeatsFeed
     if handle == 0 || len_bytes <= 0 {
         return 0;
     }
+    let tracker = unsafe { &mut *(handle as *mut OnsetsTracker) };
+    if !tracker.is_active() {
+        return tracker.values.len() as jint;
+    }
     let len_u = len_bytes as usize;
     let Ok(buf) = env.convert_byte_array(&bytes) else {
         return 0;
@@ -350,7 +397,6 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeBeatsFeed
     if buf.len() < len_u {
         return 0;
     }
-    let tracker = unsafe { &mut *(handle as *mut OnsetsTracker) };
     tracker.feed_i16_bytes(&buf[..len_u], channels.max(1) as usize);
     tracker.values.len() as jint
 }
@@ -887,4 +933,193 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeEqExportA
         Ok(js) => js.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
+}
+
+// =========================================================================
+// 10-Band Zero-Allocation Spectrum Analyzer JNI
+// =========================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeSpectrumCreate(
+    _env: JNIEnv,
+    _class: JClass,
+    sample_rate: jint,
+) -> jlong {
+    Box::into_raw(Box::new(SpectrumAnalyzer::new(sample_rate))) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeSpectrumDestroy(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        unsafe {
+            drop(Box::from_raw(handle as *mut SpectrumAnalyzer));
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeSpectrumConfigure(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    sample_rate: jint,
+) {
+    if handle != 0 {
+        let analyzer = unsafe { &mut *(handle as *mut SpectrumAnalyzer) };
+        analyzer.configure(sample_rate);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeSpectrumReset(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        let analyzer = unsafe { &mut *(handle as *mut SpectrumAnalyzer) };
+        analyzer.reset();
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeSpectrumSetActive(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    active: jboolean,
+) {
+    if handle != 0 {
+        let analyzer = unsafe { &mut *(handle as *mut SpectrumAnalyzer) };
+        analyzer.set_active(active == JNI_TRUE);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeSpectrumSetGlobalActive(
+    _env: JNIEnv,
+    _class: JClass,
+    active: jboolean,
+) {
+    set_global_spectrum_active(active == JNI_TRUE);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeSpectrumIsGlobalActive(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    if is_global_spectrum_active() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeSpectrumProcessDirect(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    input: JByteBuffer,
+    in_pos: jint,
+    in_len: jint,
+    channels: jint,
+    is_float: jboolean,
+    out_bands: JFloatArray,
+) -> jboolean {
+    if handle == 0 || in_pos < 0 || in_len <= 0 {
+        return JNI_FALSE;
+    }
+    let analyzer = unsafe { &mut *(handle as *mut SpectrumAnalyzer) };
+    if !analyzer.is_active() {
+        analyzer.reset();
+        return JNI_FALSE;
+    }
+    let Ok(in_ptr) = env.get_direct_buffer_address(&input) else {
+        return JNI_FALSE;
+    };
+    let Ok(in_total) = env.get_direct_buffer_capacity(&input) else {
+        return JNI_FALSE;
+    };
+    let in_start = in_pos as usize;
+    let in_len_u = in_len as usize;
+    if in_start.saturating_add(in_len_u) > in_total {
+        return JNI_FALSE;
+    }
+    let in_slice = unsafe { std::slice::from_raw_parts(in_ptr.add(in_start), in_len_u) };
+    let mut bands = [0.0f32; SPECTRUM_BANDS];
+    let ok = if is_float == JNI_TRUE {
+        analyzer.process_f32_bytes(in_slice, channels.max(1) as usize, &mut bands)
+    } else {
+        analyzer.process_i16_bytes(in_slice, channels.max(1) as usize, &mut bands)
+    };
+    if !ok {
+        return JNI_FALSE;
+    }
+    if env.get_array_length(&out_bands).unwrap_or(0) >= SPECTRUM_BANDS as jint {
+        let _ = env.set_float_array_region(&out_bands, 0, &bands);
+    }
+    JNI_TRUE
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeSpectrumProcessBytes(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    input: JByteArray,
+    in_len: jint,
+    channels: jint,
+    is_float: jboolean,
+    out_bands: JFloatArray,
+) -> jboolean {
+    if handle == 0 || in_len <= 0 {
+        return JNI_FALSE;
+    }
+    let analyzer = unsafe { &mut *(handle as *mut SpectrumAnalyzer) };
+    if !analyzer.is_active() {
+        analyzer.reset();
+        return JNI_FALSE;
+    }
+    let in_len_u = in_len as usize;
+    let Ok(arr_len) = env.get_array_length(&input) else {
+        return JNI_FALSE;
+    };
+    if (arr_len as usize) < in_len_u {
+        return JNI_FALSE;
+    }
+    if analyzer.bytes_scratch.len() < in_len_u {
+        analyzer.bytes_scratch.resize(in_len_u, 0);
+    }
+    {
+        let signed = unsafe {
+            std::slice::from_raw_parts_mut(
+                analyzer.bytes_scratch.as_mut_ptr() as *mut i8,
+                in_len_u,
+            )
+        };
+        if env.get_byte_array_region(&input, 0, signed).is_err() {
+            return JNI_FALSE;
+        }
+    }
+    let scratch = std::mem::take(&mut analyzer.bytes_scratch);
+    let mut bands = [0.0f32; SPECTRUM_BANDS];
+    let ok = if is_float == JNI_TRUE {
+        analyzer.process_f32_bytes(&scratch[..in_len_u], channels.max(1) as usize, &mut bands)
+    } else {
+        analyzer.process_i16_bytes(&scratch[..in_len_u], channels.max(1) as usize, &mut bands)
+    };
+    analyzer.bytes_scratch = scratch;
+    if !ok {
+        return JNI_FALSE;
+    }
+    if env.get_array_length(&out_bands).unwrap_or(0) >= SPECTRUM_BANDS as jint {
+        let _ = env.set_float_array_region(&out_bands, 0, &bands);
+    }
+    JNI_TRUE
 }

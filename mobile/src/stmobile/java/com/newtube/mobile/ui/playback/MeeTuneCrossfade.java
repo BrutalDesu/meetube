@@ -172,7 +172,7 @@ final class MeeTuneCrossfade {
         String currentId = mHost.videoId();
         String nextId = next.getVideoId();
         long fade = fadeMs();
-        if (!mRunning || !com.newtube.mobile.ui.meetune.MeeTune.automix(mContext) || fade <= 0 || main == null
+        if (!mRunning || !MeeTuneBeats.isEnvironmentActive() || !com.newtube.mobile.ui.meetune.MeeTune.automix(mContext) || fade <= 0 || main == null
                 || !mHost.crossfades()
                 || current == null || currentId == null || !currentId.equals(current.getVideoId())
                 || nextId == null || current.isLive() || next.isLive() || main.getDuration() == C.TIME_UNSET) {
@@ -191,7 +191,8 @@ final class MeeTuneCrossfade {
 
     /** Automix: finds the beat of the playing song's ending, once per song, as soon as it plays. */
     private void probeEnding(Media3PlayerController controller, ExoPlayer main, @Nullable String id) {
-        if (id == null || id.equals(mOutGridId) || !com.newtube.mobile.ui.meetune.MeeTune.automix(mContext)
+        if (id == null || id.equals(mOutGridId) || !MeeTuneBeats.isEnvironmentActive()
+                || !com.newtube.mobile.ui.meetune.MeeTune.automix(mContext)
                 || !main.isPlaying() || fadeMs() <= 0 || !mHost.crossfades()) {
             return;
         }

@@ -178,6 +178,15 @@ public final class ParametricEq {
         return sActive == null || sActive.bypassed;
     }
 
+    /** True when native Rust 64-bit Parametric EQ is active (not bypassed and not Bit-Perfect bypassed). */
+    public static synchronized boolean isActive(Context context) {
+        ensureLoaded(context);
+        return sActive != null
+                && !sActive.bypassed
+                && MeetubeNative.isAvailable()
+                && !com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isBitPerfectBypassActive();
+    }
+
     public static synchronized void setBypassed(Context context, boolean bypassed) {
         ensureLoaded(context);
         Profile next = current(context);
@@ -185,7 +194,7 @@ public final class ParametricEq {
         sActive = next;
         saveProfileOnly(context, next);
         prefs(context).edit().putBoolean("equalizer_enabled", !bypassed).apply();
-        notifyChanged();
+        AudioEffects.reapplyEqualizer();
     }
 
     public static synchronized void applyLive(Context context, Profile profile, @Nullable String presetName) {
@@ -199,7 +208,7 @@ public final class ParametricEq {
             ed.putString(KEY_PRESET_NAME, presetName);
         }
         ed.apply();
-        notifyChanged();
+        AudioEffects.reapplyEqualizer();
     }
 
     public static synchronized Profile applyBuiltinPreset(Context context, String name) {

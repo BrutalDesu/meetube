@@ -184,9 +184,18 @@ public final class MeeTunePlayerSkin {
             update();
             sweep(MeeTune.videoSongLoading());
             boolean moving = mVideoSong || (mCanvasClip != null && mCanvasLevel > 0f);
-            // A cover-only song: its blurred cover breathes with the bass.
-            mPulse.setRunning(!moving && mCanvasClip == null && mControls.playing() && !MiniPlayerBridge.isActive()
-                    && MeeTune.ambient(mRoot.getContext()) && MeeTune.beatPulse(mRoot.getContext()));
+            // A cover-only song: its blurred cover breathes with the bass (disabled when hidden, screen off, backgrounded, or Performance Mode ON).
+            boolean visualizerWanted = isShown()
+                    && !moving
+                    && mCanvasClip == null
+                    && mControls.playing()
+                    && !MiniPlayerBridge.isActive()
+                    && !com.newtube.mobile.ui.common.PerformanceMode.isEnabled(mRoot.getContext())
+                    && MeeTune.ambient(mRoot.getContext())
+                    && MeeTune.beatPulse(mRoot.getContext())
+                    && com.newtube.mobile.dsp.DspLifecycle.isUiActive();
+            com.newtube.mobile.ui.meetune.MeeTuneEq.setVisualizerVisible(visualizerWanted);
+            mPulse.setRunning(visualizerWanted);
             if (moving && !MiniPlayerBridge.isActive()) { // the ambient follows a moving picture
                 if (mVideoSong) holdVideo();
                 int speed = MeeTune.ambientSpeed(mRoot.getContext());
@@ -3073,6 +3082,7 @@ public final class MeeTunePlayerSkin {
     void hide() {
         if (mMode == GAMES) setMode(NORMAL);
         mRoot.removeCallbacks(mTick);
+        com.newtube.mobile.ui.meetune.MeeTuneEq.setVisualizerVisible(false);
         mPulse.setRunning(false);
         sweep(false); // unseen: no animation; the tick starts it again when shown
         // Unseen: the clip lets its video decoder go (phones have few; MeeTube's player may need one).

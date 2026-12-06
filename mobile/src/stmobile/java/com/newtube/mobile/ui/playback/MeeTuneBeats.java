@@ -44,7 +44,25 @@ final class MeeTuneBeats {
     // ponytail: one fixed threshold; tune per genre from the "grid" log lines if it lets bad grids through.
     static final double MIN_STRENGTH = 1.8;
 
+    private static volatile boolean sEnvironmentActive =
+            com.newtube.mobile.dsp.DspLifecycle.isUiActive();
+
+    static {
+        com.newtube.mobile.dsp.DspLifecycle.addListener(MeeTuneBeats::setEnvironmentActive);
+    }
+
     private MeeTuneBeats() {
+    }
+
+    static void setEnvironmentActive(boolean active) {
+        sEnvironmentActive = active;
+        if (MeetubeNative.isAvailable()) {
+            MeetubeNative.nativeBeatsSetGlobalActive(active);
+        }
+    }
+
+    static boolean isEnvironmentActive() {
+        return sEnvironmentActive;
     }
 
     /**
@@ -127,6 +145,7 @@ final class MeeTuneBeats {
     /** Mono samples in, one onset value per {@link #HOP_MS} out, backed by native Rust DSP. */
     static final class Onsets {
         private long mHandle;
+        private boolean mActive = true;
         private final float[] mBatch = new float[4096];
         private int mBatchLen;
         private byte[] mI16Scratch = new byte[0];
@@ -136,7 +155,25 @@ final class MeeTuneBeats {
             mHandle = MeetubeNative.nativeBeatsCreate(sampleRate);
         }
 
+        void setActive(boolean active) {
+            mActive = active;
+            if (!active) {
+                mBatchLen = 0;
+            }
+            if (mHandle != 0 && MeetubeNative.isAvailable()) {
+                MeetubeNative.nativeBeatsSetActive(mHandle, active);
+            }
+        }
+
+        boolean isActive() {
+            return mActive && sEnvironmentActive;
+        }
+
         void add(float sample) {
+            if (!isActive() || mHandle == 0) {
+                mBatchLen = 0;
+                return;
+            }
             mBatch[mBatchLen++] = sample;
             if (mBatchLen == mBatch.length) {
                 flushBatch();
@@ -144,7 +181,7 @@ final class MeeTuneBeats {
         }
 
         void feedI16Buffer(ByteBuffer pcm, int lenBytes, int channels) {
-            if (mHandle == 0 || lenBytes <= 0) return;
+            if (!isActive() || mHandle == 0 || lenBytes <= 0) return;
             flushBatch();
             if (pcm.isDirect()) {
                 MeetubeNative.nativeBeatsFeedI16Direct(mHandle, pcm, pcm.position(), lenBytes, channels);
@@ -157,6 +194,10 @@ final class MeeTuneBeats {
         }
 
         void flushBatch() {
+            if (!isActive()) {
+                mBatchLen = 0;
+                return;
+            }
             if (mHandle != 0 && mBatchLen > 0) {
                 MeetubeNative.nativeBeatsFeedF32(mHandle, mBatch, mBatchLen);
                 mBatchLen = 0;
@@ -184,6 +225,7 @@ final class MeeTuneBeats {
     /** The beat grid of what {@code onsets} measured (see {@link Grid#strong}), or null when shorter than 10 s or silent. */
     @Nullable
     static Grid analyze(Onsets onsets) {
+        if (!onsets.isActive()) return null;
         onsets.flushBatch();
         if (onsets.mHandle == 0) return null;
         double[] packed = MeetubeNative.nativeBeatsAnalyze(onsets.mHandle, onsets.firstMs);
@@ -316,7 +358,7 @@ final class MeeTuneBeats {
         @Override
         public boolean handleBuffer(ByteBuffer buffer, long presentationTimeUs, int count) {
             int frames = buffer.remaining() / (2 * mChannels);
-            if (!mFull && frames > 0) {
+            if (!mFull && frames > 0 && sEnvironmentActive) {
                 Onsets onsets = mOnsets;
                 if (onsets == null) {
                     onsets = new Onsets(mSampleRate);

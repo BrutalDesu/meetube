@@ -1,6 +1,8 @@
 package com.newtube.mobile.ui.playback;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -50,6 +52,40 @@ public class MeeTuneBeatsTest {
         MeeTuneBeats.Grid grid = gridOf(noise, 0);
         System.out.println("noise -> " + grid);
         assertTrue(grid == null || !grid.strong());
+    }
+
+    @Test
+    public void idleGatingShortCircuitsBeatFeedingAndAnalysis() {
+        try {
+            MeeTuneBeats.Onsets onsets = new MeeTuneBeats.Onsets(RATE);
+            onsets.setActive(false);
+            for (float s : drums(128, 0, 0, 15_000, 15)) {
+                onsets.add(s);
+            }
+            assertEquals(0, onsets.size());
+            assertNull(MeeTuneBeats.analyze(onsets));
+
+            onsets.setActive(true);
+            MeeTuneBeats.setEnvironmentActive(false);
+            for (float s : drums(128, 0, 0, 15_000, 15)) {
+                onsets.add(s);
+            }
+            assertEquals(0, onsets.size());
+            assertNull(MeeTuneBeats.analyze(onsets));
+
+            MeeTuneBeats.setEnvironmentActive(true);
+            for (float s : drums(128, 0, 0, 20_000, 20)) {
+                onsets.add(s);
+            }
+            assertTrue(onsets.size() > 100);
+            MeeTuneBeats.Grid grid = MeeTuneBeats.analyze(onsets);
+            assertTrue(grid != null && grid.strong());
+            MeeTuneBeats.setEnvironmentActive(false);
+            assertNull(MeeTuneBeats.analyze(onsets));
+            onsets.release();
+        } finally {
+            MeeTuneBeats.setEnvironmentActive(true);
+        }
     }
 
     private static MeeTuneBeats.Grid gridOf(float[] samples, double startMs) {

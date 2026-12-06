@@ -1,6 +1,20 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 const HOP_MS: usize = 10;
 const MIN_BPM: f64 = 70.0;
 const MAX_BPM: f64 = 180.0;
+
+static GLOBAL_BEATS_ACTIVE: AtomicBool = AtomicBool::new(true);
+
+#[inline]
+pub fn set_global_beats_active(active: bool) {
+    GLOBAL_BEATS_ACTIVE.store(active, Ordering::Relaxed);
+}
+
+#[inline]
+pub fn is_global_beats_active() -> bool {
+    GLOBAL_BEATS_ACTIVE.load(Ordering::Relaxed)
+}
 
 pub struct OnsetsTracker {
     hop: usize,
@@ -11,6 +25,7 @@ pub struct OnsetsTracker {
     count: usize,
     prev: Option<f64>,
     prev_low: f64,
+    active: bool,
     pub values: Vec<f32>,
     pub low: Vec<f32>,
     pub level: Vec<f32>,
@@ -35,10 +50,20 @@ impl OnsetsTracker {
             count: 0,
             prev: None,
             prev_low: 0.0,
+            active: true,
             values: Vec::with_capacity(4096),
             low: Vec::with_capacity(4096),
             level: Vec::with_capacity(4096),
         }
+    }
+
+    pub fn set_active(&mut self, active: bool) {
+        self.active = active;
+    }
+
+    #[inline]
+    pub fn is_active(&self) -> bool {
+        self.active && is_global_beats_active()
     }
 
     #[inline]
@@ -68,12 +93,18 @@ impl OnsetsTracker {
     }
 
     pub fn feed_f32(&mut self, samples: &[f32]) {
+        if !self.is_active() {
+            return;
+        }
         for &s in samples {
             self.push_sample(s);
         }
     }
 
     pub fn feed_i16_bytes(&mut self, bytes: &[u8], channels: usize) {
+        if !self.is_active() {
+            return;
+        }
         let ch = channels.max(1);
         let frame_bytes = ch * 2;
         let scale = 1.0 / (32768.0 * ch as f32);
@@ -91,6 +122,9 @@ impl OnsetsTracker {
     }
 
     pub fn analyze(&self, first_ms: f64) -> Option<BeatGridResult> {
+        if !self.is_active() {
+            return None;
+        }
         analyze_slices(&self.values, &self.low, &self.level, first_ms)
     }
 }

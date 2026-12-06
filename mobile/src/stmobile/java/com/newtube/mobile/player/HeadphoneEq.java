@@ -45,6 +45,16 @@ public final class HeadphoneEq {
         return prefs(context).getString(KEY_NAME, "");
     }
 
+    /** True when native Rust AutoEq headphone correction is active and not bypassed. */
+    public static boolean isActive(Context context) {
+        load(context);
+        ParametricEq.Profile p = sEqProfile;
+        return p != null
+                && !p.bypassed
+                && com.newtube.mobile.dsp.MeetubeNative.isAvailable()
+                && !com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isBitPerfectBypassActive();
+    }
+
     /** Saves and applies a ParametricEQ.txt; false (nothing changed) when it holds no filter. */
     public static boolean set(Context context, String name, String parametricEq) {
         Profile profile = Profile.parse(parametricEq);
@@ -55,6 +65,7 @@ public final class HeadphoneEq {
         sLoaded = true;
         sEqProfile = toParametricProfile(profile);
         sVersion.incrementAndGet();
+        AudioEffects.reapplyEqualizer();
         return true;
     }
 
@@ -63,6 +74,7 @@ public final class HeadphoneEq {
         sLoaded = true;
         sEqProfile = null;
         sVersion.incrementAndGet();
+        AudioEffects.reapplyEqualizer();
     }
 
     private static synchronized void load(Context context) {

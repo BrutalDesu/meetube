@@ -35,6 +35,10 @@ final class MeeTunePulse implements Runnable {
 
     @Override
     public void run() {
+        if (mRunning && (!com.newtube.mobile.dsp.DspLifecycle.isUiActive()
+                || com.newtube.mobile.ui.common.PerformanceMode.isEnabled(mBg.getContext()))) {
+            mRunning = false;
+        }
         float target = 0f;
         if (mRunning) {
             MeeTuneEq.bands(mBands);

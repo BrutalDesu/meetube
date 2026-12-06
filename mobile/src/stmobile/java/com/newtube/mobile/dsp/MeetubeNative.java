@@ -118,6 +118,12 @@ public final class MeetubeNative {
 
     public static native void nativeBeatsDestroy(long handle);
 
+    public static native void nativeBeatsSetActive(long handle, boolean active);
+
+    public static native void nativeBeatsSetGlobalActive(boolean active);
+
+    public static native boolean nativeBeatsIsGlobalActive();
+
     public static native int nativeBeatsFeedF32(long handle, float[] samples, int count);
 
     public static native int nativeBeatsFeedI16Direct(
@@ -196,4 +202,32 @@ public final class MeetubeNative {
     public static native String nativeEqExportApo(
             double preampDb,
             boolean[] enabled, int[] types, double[] freqsHz, double[] gainsDb, double[] qs);
+
+    // -------------------------------------------------------------------------
+    // 10-Band Zero-Allocation Spectrum Analyzer
+    // -------------------------------------------------------------------------
+
+    public static native long nativeSpectrumCreate(int sampleRate);
+
+    public static native void nativeSpectrumDestroy(long handle);
+
+    public static native void nativeSpectrumConfigure(long handle, int sampleRate);
+
+    public static native void nativeSpectrumReset(long handle);
+
+    public static native void nativeSpectrumSetActive(long handle, boolean active);
+
+    public static native void nativeSpectrumSetGlobalActive(boolean active);
+
+    public static native boolean nativeSpectrumIsGlobalActive();
+
+    public static native boolean nativeSpectrumProcessDirect(
+            long handle,
+            ByteBuffer input, int inPos, int inLenBytes,
+            int channels, boolean isFloat, float[] outBands);
+
+    public static native boolean nativeSpectrumProcessBytes(
+            long handle,
+            byte[] input, int inLenBytes,
+            int channels, boolean isFloat, float[] outBands);
 }

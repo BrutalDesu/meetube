@@ -4,6 +4,7 @@ pub mod eq;
 pub mod hrtf_tables;
 pub mod jni_bridge;
 pub mod spatial;
+pub mod spectrum;
 pub mod stft;
 
 #[cfg(test)]
@@ -12,6 +13,7 @@ mod tests {
     use crate::beats::OnsetsTracker;
     use crate::eq::{BandSpec, FilterType, ParametricEqProcessor, ParametricEqProfile};
     use crate::spatial::SpatialProcessor;
+    use crate::spectrum::{SpectrumAnalyzer, SPECTRUM_BANDS};
     use crate::stft::{FftWorkspace, CHUNK, DIMF, NFFT, T, TRIM};
     use std::f64::consts::PI;
 
@@ -367,5 +369,127 @@ mod tests {
         assert_eq!(filter_indices(&corpus, "sony crinacle"), vec![1]);
         assert_eq!(filter_indices(&corpus, "crinacle"), vec![1, 2]);
         assert_eq!(filter_indices(&corpus, ""), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn spectrum_silent_input_is_zero_and_sine_sweep_peaks_expected_bands() {
+        let rate = 48_000;
+        let mut analyzer = SpectrumAnalyzer::new(rate);
+        let mut bands = [1.0f32; SPECTRUM_BANDS];
+
+        // Silent stereo PCM (4096 frames) -> strictly all zero bins
+        let silence = vec![0.0f32; 4096 * 2];
+        assert!(analyzer.process_f32_samples(&silence, 2, &mut bands));
+        assert!(
+            bands.iter().all(|&b| b == 0.0),
+            "expected zero spectrum on silence, got {:?}",
+            bands
+        );
+
+        // Sweep representative band centers: band 0 (~60 Hz), band 5 (~995 Hz), band 9 (~10 kHz)
+        let checks = [(60.0f64, 0usize), (995.0f64, 5usize), (10_000.0f64, 9usize)];
+        for &(freq, expected_band) in &checks {
+            analyzer.reset();
+            let frames = rate as usize; // 1.0 s settle window
+            let mut stereo_f32 = vec![0.0f32; frames * 2];
+            for f in 0..frames {
+                let s = (0.5 * (2.0 * PI * freq * f as f64 / rate as f64).sin()) as f32;
+                stereo_f32[f * 2] = s;
+                stereo_f32[f * 2 + 1] = s;
+            }
+            assert!(analyzer.process_f32_samples(&stereo_f32, 2, &mut bands));
+            let peak_idx = bands
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                .map(|(i, _)| i)
+                .unwrap();
+            assert_eq!(
+                peak_idx, expected_band,
+                "f32 {} Hz peaked at band {} instead of {} ({:?})",
+                freq, peak_idx, expected_band, bands
+            );
+            assert!(bands[expected_band] > 0.25, "weak peak {:?}", bands);
+        }
+
+        // Also validate little-endian i16 stereo byte path peaks at band 5 (~1 kHz)
+        analyzer.reset();
+        let frames = rate as usize;
+        let mut bytes_i16 = Vec::with_capacity(frames * 4);
+        for f in 0..frames {
+            let s = ((0.5 * (2.0 * PI * 995.0 * f as f64 / rate as f64).sin()) * 32767.0)
+                .round()
+                .clamp(-32768.0, 32767.0) as i16;
+            bytes_i16.extend_from_slice(&s.to_le_bytes());
+            bytes_i16.extend_from_slice(&s.to_le_bytes());
+        }
+        assert!(analyzer.process_i16_bytes(&bytes_i16, 2, &mut bands));
+        let peak_i16 = bands
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .map(|(i, _)| i)
+            .unwrap();
+        assert_eq!(peak_i16, 5, "i16 1kHz peak mismatch: {:?}", bands);
+    }
+
+    #[test]
+    fn spectrum_and_beats_idle_gating_short_circuits_completely() {
+        let rate = 48_000;
+        let mut analyzer = SpectrumAnalyzer::new(rate);
+        let mut loud = vec![0.0f32; 4096 * 2];
+        for f in 0..4096 {
+            let s = (0.7 * (2.0 * PI * 1000.0 * f as f64 / rate as f64).sin()) as f32;
+            loud[f * 2] = s;
+            loud[f * 2 + 1] = s;
+        }
+        let mut bands = [0.0f32; SPECTRUM_BANDS];
+        assert!(analyzer.process_f32_samples(&loud, 2, &mut bands));
+        assert!(bands[5] > 0.1);
+
+        // When gated idle, processing short-circuits immediately and clears bins
+        analyzer.set_active(false);
+        let ran = analyzer.process_f32_samples(&loud, 2, &mut bands);
+        assert!(!ran, "idle analyzer must short-circuit");
+        assert!(
+            bands.iter().all(|&b| b == 0.0),
+            "idle analyzer must clear bins, got {:?}",
+            bands
+        );
+        assert!(analyzer.bands().iter().all(|&b| b == 0.0));
+
+        // Beat tracker idle gating ignores incoming audio and skips analyze()
+        let mut tracker = OnsetsTracker::new(rate);
+        tracker.set_active(false);
+        let period = (60.0 / 128.0 * rate as f64) as usize;
+        let mut kick = vec![0.0f32; rate as usize * 15];
+        for (i, sample) in kick.iter_mut().enumerate() {
+            if i % period < 2400 {
+                *sample = 0.8;
+            }
+        }
+        tracker.feed_f32(&kick);
+        assert!(
+            tracker.values.is_empty(),
+            "idle OnsetsTracker must not accumulate onset frames"
+        );
+        assert!(tracker.analyze(0.0).is_none());
+
+        // Re-enabling permits feeding & beat grid analysis again
+        tracker.set_active(true);
+        let mut pulse_train = vec![0.0f32; rate as usize * 18];
+        for (idx, sample) in pulse_train.iter_mut().enumerate() {
+            let pos = idx % period;
+            if pos < 4800 {
+                *sample = (-(pos as f32) / 1600.0).exp()
+                    * (2.0 * std::f32::consts::PI * 55.0 * pos as f32 / rate as f32).sin()
+                    * 0.8;
+            }
+        }
+        tracker.feed_f32(&pulse_train);
+        assert!(!tracker.values.is_empty());
+        assert!(tracker.analyze(0.0).is_some());
+        tracker.set_active(false);
+        assert!(tracker.analyze(0.0).is_none());
     }
 }
