@@ -139,11 +139,17 @@ jobs:
             :mobile:testStmobileDebugUnitTest \
               --tests "*ParametricEqTest*" \
               --tests "*HeadphoneEqTest*" \
+              --tests "*AudioEffectsBypassTest*" \
+              --tests "*MeeTuneSpectrumIdleTest*" \
               --tests "*MeeTuneSpatialTest*" \
               --tests "*KaraokeEngineTest*" \
               --tests "*MeeTuneKaraokeTest*" \
               --tests "*MeeTuneBeatsTest*" \
               --tests "*AutoEqNativeTest*" \
+              --tests "*AddonArchitectureTest*" \
+              --tests "*AddonOfflineCacheTest*" \
+              --tests "*TuneDacMixAndDspTest*" \
+              --tests "*Media3PreloadSampleHandoffTest*" \
               --tests "*ChannelAvatarsTest*" \
               --tests "*MobileSearchSubmitTest*" \
             --no-daemon

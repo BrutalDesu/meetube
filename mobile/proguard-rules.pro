@@ -13,17 +13,24 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# JNI native methods & TuneDAC Rust DSP / lifecycle entrypoints
+# JNI native methods & TuneDAC Rust DSP / Dual-Deck engine / lifecycle entrypoints
 -keep class com.newtube.mobile.dsp.MeetubeNative { *; }
 -keep class com.newtube.mobile.dsp.DspLifecycle { *; }
 -keep class com.newtube.mobile.dsp.DspLifecycle$** { *; }
+-keep class com.newtube.mobile.dsp.RustAudioEngine { *; }
+-keep class com.newtube.mobile.dsp.RustAudioEngine$** { *; }
+-keep class com.newtube.mobile.dsp.DeviceAudioProfileManager { *; }
+-keep class com.newtube.mobile.dsp.DeviceAudioProfileManager$** { *; }
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
 
-# Media3 custom AudioProcessors & TuneDAC Hi-Res audio pipeline
+# Media3 custom AudioProcessors, AudioSinks & TuneDAC Hi-Res audio pipeline
 -keep class * implements androidx.media3.common.audio.AudioProcessor { *; }
 -keep class * extends androidx.media3.common.audio.BaseAudioProcessor { *; }
+-keep class * extends androidx.media3.exoplayer.audio.ForwardingAudioSink { *; }
+-keep class com.newtube.mobile.player.RustFeederAudioSink { *; }
+-keep class com.newtube.mobile.player.RustFeederAudioSink$** { *; }
 -keep class com.newtube.mobile.player.ParametricEq { *; }
 -keep class com.newtube.mobile.player.ParametricEq$** { *; }
 -keep class com.newtube.mobile.player.HeadphoneEq { *; }
@@ -39,6 +46,11 @@
 -keep class com.newtube.mobile.ui.meetune.MeeTuneSpatial$** { *; }
 -keep class com.newtube.mobile.ui.meetune.MeeTuneKaraoke { *; }
 -keep class com.newtube.mobile.ui.meetune.MeeTuneKaraoke$** { *; }
+-keep class com.newtube.mobile.ui.meetune.MeeTuneBitPerfect { *; }
+-keep class com.newtube.mobile.ui.meetune.MeeTuneLocal { *; }
+-keep class com.newtube.mobile.ui.meetune.MeeTuneLocal$** { *; }
+-keep class com.newtube.mobile.ui.playback.MeeTuneCrossfade { *; }
+-keep class com.newtube.mobile.ui.playback.MeeTuneCrossfade$** { *; }
 
 # Hi-Res External Music Addons & JSON/OpenSubsonic models
 -keep class com.newtube.mobile.addons.** { *; }

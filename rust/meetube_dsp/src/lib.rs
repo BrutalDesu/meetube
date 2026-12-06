@@ -501,4 +501,250 @@ mod tests {
         tracker.set_active(false);
         assert!(tracker.analyze(0.0).is_none());
     }
+
+    fn make_wav_bytes(sample_rate: u32, channels: u16, pcm_samples: &[i16]) -> Vec<u8> {
+        let data_bytes = (pcm_samples.len() * 2) as u32;
+        let byte_rate = sample_rate * (channels as u32) * 2;
+        let block_align = channels * 2;
+        let riff_size = 36 + data_bytes;
+        let mut out = Vec::with_capacity(44 + pcm_samples.len() * 2);
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&riff_size.to_le_bytes());
+        out.extend_from_slice(b"WAVE");
+        out.extend_from_slice(b"fmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&channels.to_le_bytes());
+        out.extend_from_slice(&sample_rate.to_le_bytes());
+        out.extend_from_slice(&byte_rate.to_le_bytes());
+        out.extend_from_slice(&block_align.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_bytes.to_le_bytes());
+        for &s in pcm_samples {
+            out.extend_from_slice(&s.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn dual_deck_engine_mixes_and_completes_smooth_handoff() {
+        use crate::automix::MixMode;
+        use crate::engine::DualDeckEngine;
+
+        let engine = DualDeckEngine::new();
+        let rate = 48_000;
+        let frames = rate as usize * 2;
+
+        engine.open_pcm_feeder(0, rate, 2, 60_000, true);
+        engine.open_pcm_feeder(1, rate, 2, 60_000, false);
+
+        let mut d0 = vec![0.0f32; frames * 2];
+        let mut d1 = vec![0.0f32; frames * 2];
+        for f in 0..frames {
+            let s0 = (0.45 * (2.0 * PI * 440.0 * f as f64 / rate as f64).sin()) as f32;
+            let s1 = (0.45 * (2.0 * PI * 880.0 * f as f64 / rate as f64).sin()) as f32;
+            d0[f * 2] = s0;
+            d0[f * 2 + 1] = s0;
+            d1[f * 2] = s1;
+            d1[f * 2 + 1] = s1;
+        }
+        assert_eq!(engine.push_pcm_f32(0, &d0, 2), frames);
+        assert_eq!(engine.push_pcm_f32(1, &d1, 2), frames);
+
+        let snap0 = engine.status_snapshot();
+        assert_eq!(snap0.active_deck, 0);
+        assert!(snap0.is_playing);
+
+        engine.set_mix_config(MixMode::SmoothCrossfade, 1_000);
+        assert!(engine.trigger_mix_to(1, 0));
+        assert!(engine.status_snapshot().mix_active);
+
+        let mut out = vec![0.0f32; 1024 * 2];
+        for _ in 0..50 {
+            engine.render_block_f32(&mut out, rate);
+            for &s in &out {
+                assert!(s.is_finite() && s >= -1.0 && s <= 1.0, "invalid mixed sample {}", s);
+            }
+        }
+        let snap1 = engine.status_snapshot();
+        assert_eq!(snap1.active_deck, 1);
+        assert!(!snap1.mix_active);
+        assert!(snap1.handoff_seq >= 1);
+    }
+
+    #[test]
+    fn automix_crossover_unity_and_beatmatch_planning() {
+        use crate::automix::{plan_beatmatch, DeckBeatInfo, MixMode, ThreeBandCrossover};
+
+        let mut xo = ThreeBandCrossover::new(48_000);
+        let passthrough = xo.process_sample(0.42, -0.37, [1.0, 1.0, 1.0]);
+        assert!((passthrough[0] - 0.42).abs() < 1e-12);
+        assert!((passthrough[1] - (-0.37)).abs() < 1e-12);
+
+        // Killing the low band attenuates 60 Hz substantially after settle
+        let mut rms_lo = 0.0f64;
+        let frames = 24_000usize;
+        for f in 0..frames {
+            let s = (2.0 * PI * 60.0 * f as f64 / 48_000.0).sin();
+            let [y, _] = xo.process_sample(s, s, [0.0, 1.0, 1.0]);
+            if f >= frames / 2 {
+                rms_lo += y * y;
+            }
+        }
+        let db_lo = 10.0 * (rms_lo / (frames as f64 / 2.0) / 0.5).max(1e-12).log10();
+        assert!(db_lo < -20.0, "60 Hz low cut attenuation insufficient: {} dB", db_lo);
+
+        let compatible_a = DeckBeatInfo {
+            bpm: 124.0,
+            first_beat_ms: 480.0,
+            strength: 2.2,
+            silence_start_ms: 150,
+            silence_end_ms: 180_000,
+            duration_ms: 180_500,
+        };
+        let compatible_b = DeckBeatInfo {
+            bpm: 128.0,
+            first_beat_ms: 920.0,
+            strength: 2.4,
+            silence_start_ms: 200,
+            silence_end_ms: 190_000,
+            duration_ms: 190_500,
+        };
+        let plan_ok = plan_beatmatch(compatible_a, compatible_b, MixMode::SmartDjMix);
+        assert!(plan_ok.use_smart_dj);
+        assert!(plan_ok.tempo_ratio >= 0.92 && plan_ok.tempo_ratio <= 1.08);
+
+        let incompatible_b = DeckBeatInfo {
+            bpm: 80.0,
+            ..compatible_b
+        };
+        let plan_fallback = plan_beatmatch(compatible_a, incompatible_b, MixMode::SmartDjMix);
+        assert!(!plan_fallback.use_smart_dj);
+        assert!((plan_fallback.tempo_ratio - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn lufs_normalizer_attenuates_hot_signal_and_gates_silence() {
+        use crate::lufs::LufsNormalizer;
+
+        let mut lufs = LufsNormalizer::new(48_000);
+        lufs.set_enabled(true);
+        lufs.set_target_lufs(-16.0);
+
+        // Near-silence stays gated below -70 dBFS so gain remains near unity
+        for _ in 0..24_000 {
+            let [l, r] = lufs.process_sample(1e-6, -1e-6);
+            assert!(l.is_finite() && r.is_finite());
+        }
+        assert!(lufs.current_gain_db().abs() < 0.1, "gain drifted on silence: {}", lufs.current_gain_db());
+
+        // Loud 1 kHz sine (0.95 amplitude > -16 LUFS) gets pulled down smoothly under true-peak ceiling
+        for f in 0..96_000 {
+            let s = 0.95 * (2.0 * PI * 1000.0 * f as f64 / 48_000.0).sin();
+            let out = lufs.process_sample(s, s);
+            assert!(out[0].abs() <= 0.955 && out[1].abs() <= 0.955);
+        }
+        assert!(
+            lufs.current_gain_db() < -3.0,
+            "expected hot sine attenuation, got {} dB",
+            lufs.current_gain_db()
+        );
+    }
+
+    #[test]
+    fn bs2b_crossfeed_is_passive_at_dc_and_shapes_stereo() {
+        use crate::bs2b::{Bs2bFilter, Bs2bMode};
+
+        let mut off = Bs2bFilter::new(48_000);
+        assert_eq!(off.process_sample(0.3, -0.7), [0.3, -0.7]);
+
+        for mode in [Bs2bMode::ChuMoy, Bs2bMode::JanMeier] {
+            let mut f = Bs2bFilter::new(48_000);
+            f.configure(48_000, mode);
+            let mut dc_out = [0.0f64; 2];
+            for _ in 0..20_000 {
+                dc_out = f.process_sample(0.5, 0.5);
+            }
+            assert!((dc_out[0] - 0.5).abs() < 1e-4, "mono DC gain mismatch for {:?}: {:?}", mode, dc_out);
+            assert!((dc_out[1] - 0.5).abs() < 1e-4, "mono DC gain mismatch for {:?}: {:?}", mode, dc_out);
+
+            // Hard-left 150 Hz low note bleeds meaningfully to right ear
+            f.reset();
+            let mut right_rms = 0.0f64;
+            for i in 0..8_000 {
+                let s = (2.0 * PI * 150.0 * i as f64 / 48_000.0).sin();
+                let [_, r] = f.process_sample(s, 0.0);
+                if i >= 4_000 {
+                    right_rms += r * r;
+                }
+            }
+            assert!((right_rms / 4_000.0).sqrt() > 0.15, "expected audible crossfeed on {:?}", mode);
+        }
+    }
+
+    #[test]
+    fn ir_convolver_loads_wav_respects_wet_mix_and_clears() {
+        use crate::convolver::IrConvolver;
+
+        // 128-frame stereo WAV with unit-like impulse (0.5 amplitude at frame 0, rest 0)
+        let mut ir_pcm = vec![0i16; 128 * 2];
+        ir_pcm[0] = 16_384;
+        ir_pcm[1] = 16_384;
+        let wav = make_wav_bytes(48_000, 2, &ir_pcm);
+
+        let mut conv = IrConvolver::new();
+        assert!(conv.load_wav_bytes(&wav));
+        assert!(conv.is_active());
+
+        // Wet = 1.0 produces finite non-zero convolved output after block boundary (512 samples)
+        conv.set_wet_mix(1.0);
+        let mut energy_wet = 0.0f64;
+        for f in 0..2048 {
+            let x = if f == 64 { 0.8 } else { 0.0 };
+            let [l, r] = conv.process_sample(x, -x);
+            assert!(l.is_finite() && r.is_finite());
+            energy_wet += l * l;
+        }
+        assert!(energy_wet > 0.05, "convolver produced near-zero wet energy {}", energy_wet);
+
+        conv.clear_ir();
+        assert!(!conv.is_active());
+        assert_eq!(conv.process_sample(0.25, -0.5), [0.25, -0.5]);
+    }
+
+    #[test]
+    fn scanner_reads_wav_properties_and_scans_folder_cleanly() {
+        use crate::scanner::{inspect_audio_file, scan_library_folder, track_to_json};
+
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("meetube_scan_test_{}", uniq));
+        let sub = dir.join("album");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        let wav_path = sub.join("track01.wav");
+        let decoy_path = sub.join("notes.txt");
+        let pcm = vec![0i16; 48_000 * 2]; // 1.0 second @ 48 kHz stereo
+        std::fs::write(&wav_path, make_wav_bytes(48_000, 2, &pcm)).unwrap();
+        std::fs::write(&decoy_path, b"not audio").unwrap();
+
+        let inspected = inspect_audio_file(&wav_path).expect("wav inspect");
+        assert_eq!(inspected.codec, "WAV");
+        assert_eq!(inspected.sample_rate_hz, 48_000);
+        assert_eq!(inspected.channels, 2);
+        assert!(inspected.duration_ms >= 950 && inspected.duration_ms <= 1050);
+
+        let scanned = scan_library_folder(&dir);
+        assert_eq!(scanned.len(), 1);
+        assert_eq!(scanned[0].codec, "WAV");
+
+        let json = track_to_json(&scanned[0]);
+        assert!(json.contains("\"codec\":\"WAV\""));
+        assert!(json.contains("\"sampleRate\":48000"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
