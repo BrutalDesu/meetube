@@ -140,7 +140,7 @@ public final class MeeTuneSpatial {
                 return AudioFormat.NOT_SET; // inactive: passes through untouched
             }
             // ponytail: decided per song; turning head tracking or earbuds on mid-song applies from the next one.
-            mPendingSurround = sHeadTracking && MeeTuneEq.isPlaying()
+            mPendingSurround = !MeeTuneBitPerfect.isEnabled(sContext) && sHeadTracking && MeeTuneEq.isPlaying()
                     && systemSpatializes(sContext, format.sampleRate);
             mConfigured = true;
             return mPendingSurround ? new AudioFormat(format.sampleRate, 6, format.encoding) : format;
@@ -168,6 +168,12 @@ public final class MeeTuneSpatial {
         public void queueInput(ByteBuffer input) {
             int size = input.remaining();
             if (size == 0) {
+                return;
+            }
+            if (MeeTuneBitPerfect.isBitPerfectBypassActive() && !mSurround) {
+                ByteBuffer passthrough = replaceOutputBuffer(size);
+                passthrough.put(input);
+                passthrough.flip();
                 return;
             }
             int frameBytes = mFloat ? 8 : 4;

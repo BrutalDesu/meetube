@@ -25,6 +25,7 @@ import androidx.annotation.Nullable;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.liskovsoft.smartyoutubetv2.tv.R;
+import com.newtube.mobile.player.AudioPathMonitor;
 import com.newtube.mobile.player.HeadphoneEq;
 import com.newtube.mobile.player.ParametricEq;
 import com.newtube.mobile.ui.common.GlassDrawable;
@@ -55,6 +56,8 @@ public final class ParametricEqPanel {
     @Nullable private final Runnable mOnStateChanged;
 
     private final GlassSwitch mEnabledSwitch;
+    private final TextView mAudioPathBadge;
+    private final Runnable mPathListener = this::updateAudioPathBadge;
     private final TextView mStatusLine;
     private final TextView mAutoEqSummary;
     private final LinearLayout mPresetsRow;
@@ -89,6 +92,24 @@ public final class ParametricEqPanel {
         mPresetName = ParametricEq.activePresetName(context);
 
         mEnabledSwitch = mRoot.findViewById(R.id.peq_enabled_switch);
+        mAudioPathBadge = mRoot.findViewById(R.id.peq_audio_path_badge);
+        if (mAudioPathBadge != null) {
+            GlassDrawable.applyPage(mAudioPathBadge, null, 0);
+            mAudioPathBadge.setTextColor(GlassDrawable.pageInk(context));
+            updateAudioPathBadge();
+            mRoot.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View v) {
+                    AudioPathMonitor.addListener(mPathListener);
+                    updateAudioPathBadge();
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(View v) {
+                    AudioPathMonitor.removeListener(mPathListener);
+                }
+            });
+        }
         mStatusLine = mRoot.findViewById(R.id.peq_status_line);
         mAutoEqSummary = mRoot.findViewById(R.id.peq_autoeq_summary);
         mPresetsRow = mRoot.findViewById(R.id.peq_presets_row);
@@ -319,6 +340,13 @@ public final class ParametricEqPanel {
         renderBandStrip();
         renderInspector();
         renderHeadroom();
+        updateAudioPathBadge();
+    }
+
+    private void updateAudioPathBadge() {
+        if (mAudioPathBadge != null) {
+            mAudioPathBadge.setText(AudioPathMonitor.badge());
+        }
     }
 
     private void renderAutoEq() {

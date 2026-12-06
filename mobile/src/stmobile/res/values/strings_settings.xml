@@ -844,4 +844,20 @@
     <string name="mobile_settings_gemini_key_unset">Not set. Needed for Ask about this video</string>
     <string name="mobile_settings_gemini_key_save">Save</string>
     <string name="mobile_settings_gemini_key_clear">Remove</string>
+    <string name="mobile_settings_hires_section">Hi-Res audio &amp; USB DAC</string>
+    <string name="mobile_settings_hires_float">32-bit Float PCM pipeline</string>
+    <string name="mobile_settings_hires_float_summary">Keep decoded Hi-Res audio in 32-bit float into the 64-bit Rust EQ/DSP chain instead of downsampling to 16-bit PCM</string>
+    <string name="mobile_settings_usb_dac_status">External USB DAC</string>
+    <string name="mobile_usb_dac_none">No external USB DAC detected</string>
+    <string name="mobile_usb_dac_connected_rate">%1$s \u2022 up to %2$s</string>
+    <string name="mobile_settings_usb_preferred_mixer">Preferred USB DAC mixer</string>
+    <string name="mobile_settings_usb_preferred_mixer_summary">Request the USB DAC\u2019s native Hi-Res sample rate while keeping Rust EQ and spatial processing active</string>
+    <string name="mobile_settings_usb_preferred_mixer_none">Needs Android 14 or later</string>
+    <string name="mobile_settings_usb_bit_perfect">USB Bit-Perfect mode</string>
+    <string name="mobile_settings_usb_bit_perfect_summary">Send untouched PCM straight to an external USB DAC (bypasses Android mixer and all in-app EQ/DSP)</string>
+    <string name="mobile_settings_usb_bit_perfect_on">Enabled \u2022 Hardware DAC bypass active (tap to turn off)</string>
+    <string name="mobile_settings_usb_bit_perfect_none">Needs Android 14 or later</string>
+    <string name="mobile_usb_bit_perfect_warning_title">Enable USB Bit-Perfect Mode?</string>
+    <string name="mobile_usb_bit_perfect_warning_body">Direct hardware DAC output bypasses TuneDAC\u2019s 64-bit Rust parametric EQ, AutoEq headphone calibration, spatial audio, karaoke, and software volume boost so Hi-Res PCM reaches your DAC untouched. Check your DAC volume before starting playback.</string>
+    <string name="mobile_usb_bit_perfect_enable">Enable Bit-Perfect</string>
 </resources>

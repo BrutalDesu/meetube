@@ -620,7 +620,8 @@ public final class ParametricEq {
             if (size == 0) return;
             syncIfNeeded();
             ByteBuffer output = replaceOutputBuffer(size);
-            if (mHandle == 0 || !MeetubeNative.isAvailable()) {
+            if (mHandle == 0 || !MeetubeNative.isAvailable()
+                    || com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isBitPerfectBypassActive()) {
                 output.put(input);
                 output.flip();
                 return;

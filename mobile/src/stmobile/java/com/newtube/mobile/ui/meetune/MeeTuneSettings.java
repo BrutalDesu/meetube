@@ -276,13 +276,57 @@ final class MeeTuneSettings {
         }
         // No Dolby row (like Prism): YouTube Music songs are stereo only, so the phone's own Dolby engine
         // does it, on the session AudioEffects announces. MeeTube's Dolby-track switch stays in its video settings.
-        // Bit-perfect USB DAC output: Android 14+ only, greyed out below.
+        card.addView(divider());
+        boolean bitPerfectOn = MeeTuneBitPerfect.isEnabled(mActivity);
+        View floatRow = tip(card, R.drawable.ic_mobile_tune, getString(R.string.mobile_settings_hires_float),
+                getString(R.string.mobile_settings_hires_float_summary),
+                com.newtube.mobile.player.AudioPreferences.isFloatOutputEnabled(mActivity) && !bitPerfectOn, false,
+                v -> com.newtube.mobile.player.AudioPreferences.setFloatOutputEnabled(mActivity,
+                        !com.newtube.mobile.player.AudioPreferences.isFloatOutputEnabled(mActivity)));
+        if (bitPerfectOn) {
+            floatRow.setEnabled(false);
+            floatRow.setClickable(false);
+            floatRow.setAlpha(0.38f);
+            floatRow.findViewById(R.id.settings_row_switch).setEnabled(false);
+        }
+        // Connected external USB DAC status (tap to refresh)
+        card.addView(divider());
+        row(card, R.drawable.ic_player_headphones, getString(R.string.mobile_settings_usb_dac_status),
+                MeeTuneBitPerfect.connectedUsbDacSummary(mActivity), null, false, v -> rebuild());
+        // Preferred USB DAC mixer (high sample rate with Rust DSP intact) & Bit-perfect USB DAC (Android 14+ only)
+        boolean usbMixerSupported = MeeTuneBitPerfect.supported();
+        card.addView(divider());
+        View prefMixer = tip(card, R.drawable.ic_player_headphones,
+                getString(R.string.mobile_settings_usb_preferred_mixer),
+                getString(usbMixerSupported ? R.string.mobile_settings_usb_preferred_mixer_summary
+                        : R.string.mobile_settings_usb_preferred_mixer_none),
+                MeeTuneBitPerfect.isPreferredMixerEnabled(mActivity), false,
+                v -> {
+                    MeeTuneBitPerfect.setPreferredMixerEnabled(mActivity,
+                            !MeeTuneBitPerfect.isPreferredMixerEnabled(mActivity));
+                    rebuild();
+                });
+        if (!usbMixerSupported) {
+            prefMixer.setEnabled(false);
+            prefMixer.setClickable(false);
+            prefMixer.setAlpha(0.38f);
+            prefMixer.findViewById(R.id.settings_row_switch).setEnabled(false);
+        }
         card.addView(divider());
         boolean bitPerfect = MeeTuneBitPerfect.supported();
         View usb = tip(card, R.drawable.ic_player_headphones, getString(R.string.meetune_bit_perfect),
                 getString(bitPerfect ? R.string.meetune_bit_perfect_summary : R.string.meetune_bit_perfect_summary_none),
-                MeeTuneBitPerfect.isEnabled(mActivity), false,
-                v -> MeeTuneBitPerfect.setEnabled(mActivity, !MeeTuneBitPerfect.isEnabled(mActivity)));
+                bitPerfectOn, false,
+                v -> {
+                    if (MeeTuneBitPerfect.isEnabled(mActivity)) {
+                        MeeTuneBitPerfect.setEnabled(mActivity, false);
+                        rebuild();
+                    } else {
+                        CompoundButton sw = v.findViewById(R.id.settings_row_switch);
+                        if (sw != null) sw.setChecked(false);
+                        MeeTuneBitPerfect.confirmBitPerfect(mActivity, this::rebuild);
+                    }
+                });
         if (!bitPerfect) {
             usb.setEnabled(false);
             usb.setClickable(false);

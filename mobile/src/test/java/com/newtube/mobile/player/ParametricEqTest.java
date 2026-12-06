@@ -10,6 +10,8 @@ import android.app.Application;
 import android.content.Context;
 
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.audio.AudioProcessor;
 
 import org.junit.Before;
@@ -125,5 +127,57 @@ public class ParametricEqTest {
 
         assertNull(ParametricEq.parseApo("not valid eq text"));
         assertNull(ParametricEq.parseApo(""));
+    }
+
+    @Test
+    public void hiResFloatPcmProcessesCleanlyAcross44To192kHz() throws Exception {
+        int[] sampleRates = {44_100, 48_000, 88_200, 96_000, 192_000};
+        ParametricEq.Profile warm = ParametricEq.builtinPreset("Bass Boost");
+        ParametricEq.applyLive(context, warm, "Bass Boost");
+
+        AudioProcessor processor = ParametricEq.processor(context);
+        for (int rate : sampleRates) {
+            AudioProcessor.AudioFormat outFmt = processor.configure(
+                    new AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_FLOAT));
+            assertEquals("Rate preserved for " + rate, rate, outFmt.sampleRate);
+            assertEquals("Float encoding preserved for " + rate, C.ENCODING_PCM_FLOAT, outFmt.encoding);
+            processor.flush();
+
+            int frames = 2048;
+            ByteBuffer input = ByteBuffer.allocateDirect(frames * 8).order(ByteOrder.nativeOrder());
+            for (int f = 0; f < frames; f++) {
+                float s = (float) (0.5 * Math.sin(2 * Math.PI * 60.0 * f / rate));
+                input.putFloat(s);
+                input.putFloat(-s);
+            }
+            input.flip();
+            processor.queueInput(input);
+            ByteBuffer output = processor.getOutput();
+            assertEquals("Output frame size matches at " + rate, frames * 8, output.remaining());
+            while (output.hasRemaining()) {
+                float sample = output.getFloat();
+                assertTrue("Finite bounded float sample at " + rate,
+                        Float.isFinite(sample) && sample >= -1f && sample <= 1f);
+            }
+            processor.reset();
+        }
+    }
+
+    @Test
+    public void audioPathMonitorFormatsFloatAndBitPerfectBadges() {
+        AudioPathMonitor.clearAddonStreamHint();
+        AudioPathMonitor.onInputFormatChanged(new Format.Builder()
+                .setSampleMimeType(MimeTypes.AUDIO_FLAC)
+                .setSampleRate(96_000)
+                .setPcmEncoding(C.ENCODING_PCM_24BIT)
+                .build());
+        AudioPathMonitor.onSinkConfigured(96_000, C.ENCODING_PCM_FLOAT, "FiiO KA13", true, false);
+        assertEquals("FLAC \u2022 96 kHz \u2022 32-bit Float \u2192 Rust DSP (USB Hi-Res)", AudioPathMonitor.badge());
+
+        AudioPathMonitor.onSinkConfigured(192_000, C.ENCODING_PCM_24BIT, "FiiO KA13", false, true);
+        assertEquals("FLAC \u2022 192 kHz \u2022 24-bit USB Bit-Perfect (DSP bypassed)", AudioPathMonitor.badge());
+
+        AudioPathMonitor.clearAddonStreamHint();
+        AudioPathMonitor.onSinkConfigured(0, C.ENCODING_INVALID, null, false, false);
     }
 }

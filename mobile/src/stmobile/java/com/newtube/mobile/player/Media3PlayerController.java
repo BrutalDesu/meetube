@@ -189,6 +189,7 @@ public class Media3PlayerController implements Player.Listener {
                 @Override
                 public void onAudioInputFormatChanged(EventTime eventTime, Format format,
                         @Nullable androidx.media3.exoplayer.DecoderReuseEvaluation decoderReuseEvaluation) {
+                    AudioPathMonitor.onInputFormatChanged(format);
                     updateLoudnessGain(format);
                 }
 

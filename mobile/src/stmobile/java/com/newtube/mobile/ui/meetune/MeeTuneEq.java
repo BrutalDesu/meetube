@@ -87,7 +87,7 @@ public final class MeeTuneEq {
             if (size == 0) return;
             meter(input);
             ByteBuffer output = replaceOutputBuffer(size);
-            float bal = sPlaying ? sBalance : 0f;
+            float bal = (sPlaying && !MeeTuneBitPerfect.isBitPerfectBypassActive()) ? sBalance : 0f;
             if (Math.abs(bal) < 1e-4f || inputAudioFormat.channelCount != 2) {
                 output.put(input);
                 output.flip();

@@ -67,7 +67,8 @@ public final class BassSwap {
             if (size == 0) return;
             ByteBuffer output = replaceOutputBuffer(size);
             float target = mTarget;
-            if (mGain == 1f && target == 1f) {
+            if ((mGain == 1f && target == 1f)
+                    || com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isBitPerfectBypassActive()) {
                 Arrays.fill(mState, 0); // the next cut starts from rest
                 output.put(input);
                 output.flip();

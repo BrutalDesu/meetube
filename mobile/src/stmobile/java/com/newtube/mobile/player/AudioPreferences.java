@@ -27,6 +27,15 @@ public final class AudioPreferences {
         prefs(context).edit().putBoolean("stable_volume", enabled).apply();
     }
 
+    /** Keeps decoded 24-bit/32-bit Hi-Res PCM in 32-bit Float into the Rust DSP chain (default on). */
+    public static boolean isFloatOutputEnabled(Context context) {
+        return prefs(context).getBoolean("hires_float_pcm", true);
+    }
+
+    public static void setFloatOutputEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("hires_float_pcm", enabled).apply();
+    }
+
     /** MEETUBE(issue #256): a dubbed video starts on its original track (the default). */
     public static final int LANGUAGE_ORIGINAL = 0;
     /** ... on a dub in the app's language (MeeTube's Language setting, else Android's list). */

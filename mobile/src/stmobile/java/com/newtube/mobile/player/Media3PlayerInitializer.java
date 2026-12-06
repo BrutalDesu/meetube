@@ -530,10 +530,12 @@ public class Media3PlayerInitializer {
         @Override
         protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(Context context,
                 boolean enableFloatOutput, boolean enableAudioOutputPlaybackParams) {
-            // MEETUNE: wrapped to ask a USB DAC for bit-perfect output of each song's format
+            boolean useFloat = AudioPreferences.isFloatOutputEnabled(context)
+                    && !com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isEnabled(context);
+            // MEETUNE: wrapped to ask a USB DAC for bit-perfect or Hi-Res mixer output of each song's format
             return com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.wrap(context,
                     new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableFloatOutput(enableFloatOutput || useFloat)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                     .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] {
                             HeadphoneEq.processor(context),

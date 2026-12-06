@@ -153,7 +153,7 @@ public final class MeeTuneKaraoke {
         }
 
         private void updateMode(boolean hasInput) {
-            if (sOn && MeeTuneEq.isPlaying()) {
+            if (sOn && MeeTuneEq.isPlaying() && !MeeTuneBitPerfect.isBitPerfectBypassActive()) {
                 if (mSeparating && mEnableGeneration == sEnableGeneration) return;
                 if ((hasInput || mEngine != null) && startEngine(false)) return;
             }

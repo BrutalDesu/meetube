@@ -55,9 +55,11 @@ public final class AudioEffects {
         mVolume = volume;
         if (mEnhancer != null) {
             try {
+                boolean boost = volume > 1f
+                        && !com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isBitPerfectBypassActive();
                 // MEETUBE(issue #272): +10 dB per doubling (200% = +10 dB).
-                mEnhancer.setTargetGain(boostMb(volume));
-                mEnhancer.setEnabled(volume > 1f);
+                mEnhancer.setTargetGain(boost ? boostMb(volume) : 0);
+                mEnhancer.setEnabled(boost);
             } catch (RuntimeException e) {
                 Log.w(TAG, "Can't apply volume boost: " + e);
             }

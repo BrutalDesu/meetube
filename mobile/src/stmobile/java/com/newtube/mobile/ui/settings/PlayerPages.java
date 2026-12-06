@@ -366,6 +366,41 @@ final class PlayerPages {
         rows.add(SettingsRow.action(0, context.getString(R.string.mobile_settings_equalizer),
                 () -> EqualizerSheet.summary(context), EqualizerSheet::show));
 
+        rows.add(SettingsRow.header(context.getString(R.string.mobile_settings_hires_section)));
+        rows.add(SettingsRow.toggle(context.getString(R.string.mobile_settings_hires_float),
+                context.getString(R.string.mobile_settings_hires_float_summary),
+                () -> AudioPreferences.isFloatOutputEnabled(context)
+                        && !com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isEnabled(context),
+                enabled -> AudioPreferences.setFloatOutputEnabled(context, enabled))
+                .enabledWhen(() -> !com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isEnabled(context)));
+        rows.add(SettingsRow.action(0, context.getString(R.string.mobile_settings_usb_dac_status),
+                () -> com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.connectedUsbDacSummary(context),
+                SettingsPageFragment::rebuild));
+        rows.add(SettingsRow.toggle(context.getString(R.string.mobile_settings_usb_preferred_mixer),
+                context.getString(com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.supported()
+                        ? R.string.mobile_settings_usb_preferred_mixer_summary
+                        : R.string.mobile_settings_usb_preferred_mixer_none),
+                () -> com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isPreferredMixerEnabled(context),
+                enabled -> com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.setPreferredMixerEnabled(context, enabled))
+                .enabledWhen(com.newtube.mobile.ui.meetune.MeeTuneBitPerfect::supported));
+        rows.add(SettingsRow.action(0, context.getString(R.string.mobile_settings_usb_bit_perfect),
+                () -> context.getString(!com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.supported()
+                        ? R.string.mobile_settings_usb_bit_perfect_none
+                        : (com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isEnabled(context)
+                                ? R.string.mobile_settings_usb_bit_perfect_on
+                                : R.string.mobile_settings_usb_bit_perfect_summary)),
+                page -> {
+                    if (!com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.supported()) return;
+                    if (com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isEnabled(context)) {
+                        com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.setEnabled(context, false);
+                        page.rebuild();
+                    } else {
+                        com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.confirmBitPerfect(
+                                page.requireContext(), page::rebuild);
+                    }
+                })
+                .enabledWhen(com.newtube.mobile.ui.meetune.MeeTuneBitPerfect::supported));
+
         return new SettingsPages.Page(context.getString(R.string.mobile_settings_audio_quality), rows);
     }
 

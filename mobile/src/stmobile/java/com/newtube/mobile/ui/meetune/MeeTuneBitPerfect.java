@@ -18,21 +18,32 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.ForwardingAudioSink;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.liskovsoft.smartyoutubetv2.tv.R;
+import com.newtube.mobile.player.AudioPathMonitor;
+
+import java.util.Locale;
+
 /**
- * MEETUNE: Bit-perfect USB DAC output. On Android 14+, with a USB DAC plugged in, a song's PCM goes
- * to the DAC untouched and at its own sample rate: just before the song's AudioTrack opens, Android
- * is asked for the DAC's BIT_PERFECT mixer in exactly that format (AudioManager
- * setPreferredMixerAttributes), so the system mixer neither resamples nor mixes it. MeeTube videos,
- * a DAC that doesn't offer that format, and the switch off all clear the request (the shared mixer
- * as usual). The equalizer, Spatial sound and a volume other than 100% still shape the samples.
+ * External USB DAC Hi-Res controller (Android 14+ / API 34+):
+ * <ul>
+ *   <li><b>Preferred USB Mixer (High Sample Rate)</b>: negotiates the USB DAC's matching
+ *       high-rate/float/24-bit default mixer ({@code MIXER_BEHAVIOR_DEFAULT}) while keeping
+ *       in-app 64-bit Rust EQ/DSP active.</li>
+ *   <li><b>USB Bit-Perfect Mode</b>: negotiates {@code MIXER_BEHAVIOR_BIT_PERFECT} directly to the
+ *       USB DAC, bypassing Android software volume and disabling all in-app DSP/EQ while active.</li>
+ * </ul>
  */
 public final class MeeTuneBitPerfect {
     private static final String TAG = "MeeTuneBitPerfect";
-    /** The usage the request is keyed by: every player here plays USAGE_MEDIA. */
+    private static final String KEY_BIT_PERFECT = "bit_perfect";
+    private static final String KEY_USB_HIGH_MIXER = "usb_preferred_mixer";
     private static final AudioAttributes MEDIA = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA).build();
+
     @Nullable
     private static AudioDeviceInfo sRequested;
+    private static volatile boolean sBitPerfectEngaged;
 
     private MeeTuneBitPerfect() {
     }
@@ -42,17 +53,92 @@ public final class MeeTuneBitPerfect {
     }
 
     public static boolean isEnabled(Context context) {
-        return supported() && MeeTune.prefs(context).getBoolean("bit_perfect", false);
+        return supported() && MeeTune.prefs(context).getBoolean(KEY_BIT_PERFECT, false);
     }
 
-    static void setEnabled(Context context, boolean enabled) {
-        MeeTune.prefs(context).edit().putBoolean("bit_perfect", enabled).apply();
-        if (!enabled && supported()) {
+    public static void setEnabled(Context context, boolean enabled) {
+        MeeTune.prefs(context).edit().putBoolean(KEY_BIT_PERFECT, enabled).apply();
+        if (enabled && supported()) {
+            // Mutually exclusive: engaging Bit-Perfect disables the mixer-resampled USB high-rate mode.
+            MeeTune.prefs(context).edit().putBoolean(KEY_USB_HIGH_MIXER, false).apply();
+        }
+        if (!enabled) {
+            sBitPerfectEngaged = false;
+            if (supported()) {
+                clear(context);
+            }
+        }
+    }
+
+    public static boolean isPreferredMixerEnabled(Context context) {
+        return supported()
+                && !isEnabled(context)
+                && MeeTune.prefs(context).getBoolean(KEY_USB_HIGH_MIXER, false);
+    }
+
+    public static void setPreferredMixerEnabled(Context context, boolean enabled) {
+        MeeTune.prefs(context).edit().putBoolean(KEY_USB_HIGH_MIXER, enabled).apply();
+        if (enabled && supported()) {
+            setEnabled(context, false);
+        } else if (!enabled && supported() && !isEnabled(context)) {
             clear(context);
         }
     }
 
-    /** The player's sink, asking for the DAC's bit-perfect mixer each time it opens for a song. */
+    /** True only while Bit-Perfect mixer behavior is actively engaged on an attached USB DAC. */
+    public static boolean isBitPerfectBypassActive() {
+        return sBitPerfectEngaged && sRequested != null;
+    }
+
+    /** Explicit warning required before enabling USB Bit-Perfect Mode (software volume & DSP bypassed). */
+    public static void confirmBitPerfect(Context context, Runnable onConfirmed) {
+        new MaterialAlertDialogBuilder(context, R.style.MobileAlertDialog)
+                .setTitle(R.string.mobile_usb_bit_perfect_warning_title)
+                .setMessage(R.string.mobile_usb_bit_perfect_warning_body)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.mobile_usb_bit_perfect_enable, (d, w) -> {
+                    setEnabled(context, true);
+                    onConfirmed.run();
+                })
+                .show();
+    }
+
+    /** Returns the connected USB audio output device, or null if none is plugged in. */
+    @Nullable
+    public static AudioDeviceInfo connectedUsbDac(Context context) {
+        AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) return null;
+        for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            int type = device.getType();
+            if (type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                return device;
+            }
+        }
+        return null;
+    }
+
+    /** Human-readable status of the plugged-in USB DAC and its max supported sample rate. */
+    public static String connectedUsbDacSummary(Context context) {
+        AudioDeviceInfo dac = connectedUsbDac(context);
+        if (dac == null) {
+            return context.getString(R.string.mobile_usb_dac_none);
+        }
+        String name = dac.getProductName() != null ? dac.getProductName().toString().trim() : "USB Audio DAC";
+        if (name.isEmpty()) name = "USB Audio DAC";
+        int maxRate = 0;
+        for (int rate : dac.getSampleRates()) {
+            if (rate > maxRate) maxRate = rate;
+        }
+        if (maxRate > 0) {
+            String rateLabel = maxRate % 1000 == 0
+                    ? (maxRate / 1000) + " kHz"
+                    : String.format(Locale.US, "%.1f kHz", maxRate / 1000.0);
+            return context.getString(R.string.mobile_usb_dac_connected_rate, name, rateLabel);
+        }
+        return name;
+    }
+
+    /** Wraps the Media3 AudioSink to negotiate USB DAC mixer attributes and publish live path stats. */
     @OptIn(markerClass = UnstableApi.class)
     public static AudioSink wrap(Context context, AudioSink sink) {
         Context app = context.getApplicationContext();
@@ -60,78 +146,127 @@ public final class MeeTuneBitPerfect {
             @Override
             public void configure(Format inputFormat, int specifiedBufferSize, @Nullable int[] outputChannels)
                     throws ConfigurationException {
+                boolean bitPerfect = false;
+                boolean usbHighRate = false;
+                AudioDeviceInfo dac = connectedUsbDac(app);
                 if (supported()) {
                     try {
-                        request(app, inputFormat);
-                    } catch (RuntimeException e) { // never let this stop a song playing
-                        Log.w(TAG, "request failed: " + e);
+                        int mode = request(app, inputFormat, dac);
+                        bitPerfect = mode == 2;
+                        usbHighRate = mode == 1;
+                    } catch (RuntimeException e) {
+                        Log.w(TAG, "USB DAC mixer negotiation failed: " + e);
                     }
                 }
+                AudioPathMonitor.onSinkConfigured(
+                        inputFormat.sampleRate,
+                        inputFormat.pcmEncoding,
+                        dac != null && dac.getProductName() != null ? dac.getProductName().toString() : null,
+                        usbHighRate,
+                        bitPerfect);
                 super.configure(inputFormat, specifiedBufferSize, outputChannels);
             }
         };
     }
 
+    /**
+     * Requests mixer attributes on {@code dac}. Returns 2 if BIT_PERFECT was applied,
+     * 1 if Preferred USB Hi-Res mixer was applied, 0 otherwise.
+     */
     @OptIn(markerClass = UnstableApi.class)
     @RequiresApi(34)
-    private static synchronized void request(Context context, Format format) {
-        AudioDeviceInfo dac = isEnabled(context) && MeeTuneEq.isPlaying()
-                && MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) ? usbDac(context) : null;
+    private static synchronized int request(Context context, Format format, @Nullable AudioDeviceInfo dac) {
         AudioManager audio = context.getSystemService(AudioManager.class);
-        AudioMixerAttributes match = null;
-        if (dac != null) {
-            int mask = format.channelCount == 1 ? AudioFormat.CHANNEL_OUT_MONO
-                    : format.channelCount == 2 ? AudioFormat.CHANNEL_OUT_STEREO : 0;
-            // media3's PCM encodings carry android.media.AudioFormat's values.
+        if (audio == null || dac == null || !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType)) {
+            sBitPerfectEngaged = false;
+            clear(context);
+            return 0;
+        }
+
+        boolean wantBitPerfect = isEnabled(context);
+        boolean wantPreferredMixer = !wantBitPerfect && isPreferredMixerEnabled(context);
+        if (!wantBitPerfect && !wantPreferredMixer) {
+            sBitPerfectEngaged = false;
+            clear(context);
+            return 0;
+        }
+
+        int mask = format.channelCount == 1 ? AudioFormat.CHANNEL_OUT_MONO
+                : format.channelCount == 2 ? AudioFormat.CHANNEL_OUT_STEREO : 0;
+
+        if (wantBitPerfect) {
+            AudioMixerAttributes match = null;
             for (AudioMixerAttributes mixer : audio.getSupportedMixerAttributes(dac)) {
                 AudioFormat f = mixer.getFormat();
                 if (mixer.getMixerBehavior() == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT
-                        && f.getEncoding() == format.pcmEncoding && f.getSampleRate() == format.sampleRate
-                        && f.getChannelMask() == mask) {
+                        && f.getEncoding() == format.pcmEncoding
+                        && f.getSampleRate() == format.sampleRate
+                        && (mask == 0 || f.getChannelMask() == mask)) {
                     match = mixer;
                     break;
                 }
             }
-            if (match == null) {
-                Log.i(TAG, "DAC " + dac.getProductName() + " offers no bit-perfect " + format.pcmEncoding
-                        + "/" + format.sampleRate + "Hz/" + format.channelCount + "ch");
+            if (match != null && audio.setPreferredMixerAttributes(MEDIA, dac, match)) {
+                sRequested = dac;
+                sBitPerfectEngaged = true;
+                Log.i(TAG, "bit-perfect " + format.sampleRate + "Hz enc=" + format.pcmEncoding + " -> " + dac.getProductName());
+                return 2;
+            }
+            sBitPerfectEngaged = false;
+            clear(context);
+            return 0;
+        }
+
+        // Preferred USB Mixer (High Sample Rate): keep Android DSP/Float path active at best matching rate
+        sBitPerfectEngaged = false;
+        AudioMixerAttributes best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (AudioMixerAttributes mixer : audio.getSupportedMixerAttributes(dac)) {
+            if (mixer.getMixerBehavior() != AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT) {
+                continue;
+            }
+            AudioFormat f = mixer.getFormat();
+            if (mask != 0 && f.getChannelMask() != mask) {
+                continue;
+            }
+            int score = 0;
+            if (f.getSampleRate() == format.sampleRate) score += 10_000;
+            else if (f.getSampleRate() >= format.sampleRate) score += 5_000 - (f.getSampleRate() - format.sampleRate) / 100;
+            else score += f.getSampleRate() / 100;
+
+            int enc = f.getEncoding();
+            if (enc == AudioFormat.ENCODING_PCM_FLOAT) score += 400;
+            else if (enc == AudioFormat.ENCODING_PCM_32BIT) score += 300;
+            else if (enc == AudioFormat.ENCODING_PCM_24BIT_PACKED) score += 200;
+            else if (enc == AudioFormat.ENCODING_PCM_16BIT) score += 100;
+
+            if (score > bestScore) {
+                bestScore = score;
+                best = mixer;
             }
         }
-        if (match == null) {
-            clear(context);
-            return;
-        }
-        if (audio.setPreferredMixerAttributes(MEDIA, dac, match)) {
+        if (best != null && audio.setPreferredMixerAttributes(MEDIA, dac, best)) {
             sRequested = dac;
-            Log.i(TAG, "bit-perfect " + format.sampleRate + "Hz enc=" + format.pcmEncoding + " -> " + dac.getProductName());
-        } else {
-            Log.w(TAG, "bit-perfect refused by the platform");
-            clear(context);
+            Log.i(TAG, "preferred USB mixer " + best.getFormat().getSampleRate() + "Hz enc="
+                    + best.getFormat().getEncoding() + " -> " + dac.getProductName());
+            return 1;
         }
+        clear(context);
+        return 0;
     }
 
     @RequiresApi(34)
     private static synchronized void clear(Context context) {
         if (sRequested != null) {
-            try { // the DAC may be gone already
-                context.getSystemService(AudioManager.class).clearPreferredMixerAttributes(MEDIA, sRequested);
+            try {
+                AudioManager audio = context.getSystemService(AudioManager.class);
+                if (audio != null) {
+                    audio.clearPreferredMixerAttributes(MEDIA, sRequested);
+                }
             } catch (RuntimeException e) {
                 Log.w(TAG, "clear failed: " + e);
             }
             sRequested = null;
         }
-    }
-
-    /** The plugged-in USB DAC, if any. */
-    @Nullable
-    private static AudioDeviceInfo usbDac(Context context) {
-        for (AudioDeviceInfo device : context.getSystemService(AudioManager.class)
-                .getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-            int type = device.getType();
-            if (type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_HEADSET) {
-                return device;
-            }
-        }
-        return null;
     }
 }

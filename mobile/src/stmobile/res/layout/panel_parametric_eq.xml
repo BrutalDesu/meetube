@@ -7,6 +7,20 @@
     android:paddingHorizontal="20dp"
     android:paddingBottom="16dp">
 
+    <TextView
+        android:id="@+id/peq_audio_path_badge"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="6dp"
+        android:ellipsize="end"
+        android:fontFamily="monospace"
+        android:maxLines="1"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:textColor="@color/mobile_color_on_surface"
+        android:textSize="11sp" />
+
     <!-- Global bypass & quick actions -->
     <LinearLayout
         android:id="@+id/peq_enabled_row"
