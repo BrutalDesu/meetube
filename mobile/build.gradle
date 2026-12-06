@@ -210,9 +210,9 @@ android {
     
     buildTypes {
         release {
-            // Enable minification
-            // shrinkResources true
-            // minifyEnabled true
+            // R8 Full Mode code shrinking, optimization & resource shrinking
+            shrinkResources true
+            minifyEnabled true
 
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
 
@@ -235,6 +235,7 @@ android {
             debuggable false
             // Retain the production no-minification contract while measuring release code.
             minifyEnabled false
+            shrinkResources false
             matchingFallbacks = ['release']
             buildConfigField "boolean", "BENCHMARK", "true"
             // Match the existing debug install identity; never require uninstalling user data.
@@ -348,14 +349,16 @@ androidComponents {
 
 def registerEmbeddedArtProfile(variant) {
     def cap = variant.name.capitalize()
+    def minified = variant.buildType == 'release'
+    def dexTaskName = minified ? "minify${cap}WithR8" : "mergeDex${cap}"
     def override = project.findProperty('profgenPath')
     def profgenBin = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('win')
             ? 'cmdline-tools/latest/bin/profgen.bat' : 'cmdline-tools/latest/bin/profgen'
     def profgenPath = override != null ? providers.provider { override.toString() }
             : androidComponents.sdkComponents.sdkDirectory.map { it.file(profgenBin).asFile.absolutePath }
     def task = tasks.register("generate${cap}EmbeddedArtProfile", EmbeddedArtProfileTask) {
-        dependsOn("mergeDex${cap}", "merge${cap}ArtProfile")
-        dexFiles.from(layout.buildDirectory.dir("intermediates/dex/${variant.name}/mergeDex${cap}").map {
+        dependsOn(dexTaskName, "merge${cap}ArtProfile")
+        dexFiles.from(layout.buildDirectory.dir("intermediates/dex/${variant.name}/${dexTaskName}").map {
             it.asFileTree.matching { include 'classes*.dex' }
         })
         humanReadableProfile.from(layout.buildDirectory.file(
