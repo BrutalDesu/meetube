@@ -31,7 +31,8 @@ public final class FrostTransition extends Visibility {
     }
 
     private Animator animator(View view, boolean appearing) {
-        float radius = Motion.FROST_BLUR_DP * view.getResources().getDisplayMetrics().density;
+        float radius = PerformanceMode.isEnabled(view.getContext())
+                ? 0f : Motion.FROST_BLUR_DP * view.getResources().getDisplayMetrics().density;
         float from = appearing ? 0f : 1f;
         apply(view, from, radius);
         ValueAnimator animator = ValueAnimator.ofFloat(from, appearing ? 1f : 0f);

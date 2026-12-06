@@ -78,7 +78,7 @@ public final class Tiles {
     static final int FX_WATCHED = 21;
     static final int FX_REFRESH = 22;
     static final int FX_SHORTS = 23;
-    static final int FX_GLASS = 24;
+    public static final int FX_GLASS = 24;
     static final int FX_FROST = 25;
     static final int FX_MOTION = 26;
     static final int FX_PROGRESS = 27;

@@ -825,7 +825,8 @@ public final class MeeTunePlayerSkin {
         Object old = view.getTag(R.id.meetune_player_best_part);
         if (old instanceof android.animation.Animator) ((android.animation.Animator) old).cancel();
         float radius = 18 * view.getResources().getDisplayMetrics().density;
-        boolean blur = android.os.Build.VERSION.SDK_INT >= 31;
+        boolean blur = android.os.Build.VERSION.SDK_INT >= 31
+                && !com.newtube.mobile.ui.common.PerformanceMode.isEnabled(view.getContext());
         android.animation.ValueAnimator in = android.animation.ValueAnimator.ofFloat(0f, 1f);
         in.setDuration(720);
         in.setInterpolator(com.newtube.mobile.ui.common.Motion.EMPHASIZED_DECELERATE);
@@ -988,7 +989,8 @@ public final class MeeTunePlayerSkin {
             content.setAlpha(1f - 0.85f * v);
             content.setScaleX(1f - 0.06f * v);
             content.setScaleY(1f - 0.06f * v);
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
+            if (android.os.Build.VERSION.SDK_INT >= 31
+                    && !com.newtube.mobile.ui.common.PerformanceMode.isEnabled(content.getContext())) {
                 float r = 14 * dp * v;
                 content.setRenderEffect(r < 0.5f ? null : android.graphics.RenderEffect.createBlurEffect(r, r,
                         android.graphics.Shader.TileMode.DECAL));

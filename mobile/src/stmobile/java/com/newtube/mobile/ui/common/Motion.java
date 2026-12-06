@@ -59,7 +59,7 @@ public final class Motion {
         view.animate().cancel();
         view.setAlpha(0f);
         view.animate().alpha(1f).setDuration(FROST_MS).setInterpolator(EMPHASIZED_DECELERATE).withLayer().start();
-        if (android.os.Build.VERSION.SDK_INT < 31) {
+        if (android.os.Build.VERSION.SDK_INT < 31 || PerformanceMode.isEnabled(view.getContext())) {
             return;
         }
         stopFrost(view);
@@ -101,7 +101,7 @@ public final class Motion {
             view.setAlpha(0f);
         }
         float radius = 6f * views[0].getResources().getDisplayMetrics().density;
-        boolean blur = android.os.Build.VERSION.SDK_INT >= 31;
+        boolean blur = android.os.Build.VERSION.SDK_INT >= 31 && !PerformanceMode.isEnabled(views[0].getContext());
         android.animation.ValueAnimator frost = android.animation.ValueAnimator.ofFloat(0f, 1f);
         frost.setDuration(FROST_MS);
         frost.setInterpolator(STANDARD);

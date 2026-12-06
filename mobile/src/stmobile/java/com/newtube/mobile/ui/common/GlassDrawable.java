@@ -214,11 +214,14 @@ public final class GlassDrawable extends Drawable {
         mSource = source;
         mInset = insetPx;
         mDensity = host.getResources().getDisplayMetrics().density;
-        mLiquid = Glass.isLiquid(host.getContext());
-        boolean live = GlassSource.HARDWARE && source != null;
+        boolean perfMode = PerformanceMode.isEnabled(host.getContext());
+        mLiquid = !perfMode && Glass.isLiquid(host.getContext());
+        boolean live = !perfMode && GlassSource.HARDWARE && source != null;
         mNode = live ? new RenderNode("MeeTube glass button") : null;
-        mNoise.setShader(new BitmapShader(GlassView.noise(), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
-        mNoise.setAlpha(NOISE_ALPHA);
+        if (!perfMode) {
+            mNoise.setShader(new BitmapShader(GlassView.noise(), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
+            mNoise.setAlpha(NOISE_ALPHA);
+        }
         mRim.setStyle(Paint.Style.STROKE);
         mRim.setStrokeWidth(mDensity);
         if (live) {
@@ -263,7 +266,8 @@ public final class GlassDrawable extends Drawable {
             return;
         }
         float r = mCorner >= 0 ? mCorner : Math.min(mShape.width(), mShape.height()) / 2f;
-        mSampled = mSource != null && mSource.sampling && !BatterySaver.lite(); // MEETUBE(issue #93)
+        mSampled = !PerformanceMode.isEnabled(mHost.getContext())
+                && mSource != null && mSource.sampling && !BatterySaver.lite(); // MEETUBE(issue #93)
         boolean live = mNode != null && !mPaused && mSampled && canvas.isHardwareAccelerated()
                 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
         mTint.setColor(live || mSource == null || mPaused || !mSampled

@@ -41,13 +41,15 @@ public final class GreetingOverlay {
 
     private final ComponentActivity mActivity;
     private final boolean mMeeTune;
+    private final Runnable mMeeTuneSettings;
     private final View mOverlay;
     private final View mBlurTarget;
-    private final ViewGroup mContent;
-    private final TextView mTitle;
-    private final TextView mLine;
-    private final View mStats;
-    private final View mTimer;
+    private ViewGroup mContent;
+    private TextView mTitle;
+    private TextView mLine;
+    private View mStats;
+    private View mTimer;
+    private boolean mBuilt;
     private final Runnable mTimerTick = this::bindTimer;
     private final OnBackPressedCallback mBack = new OnBackPressedCallback(true) {
         @Override
@@ -60,29 +62,37 @@ public final class GreetingOverlay {
                            boolean meeTune, Runnable meeTuneSettings) {
         mActivity = activity;
         mMeeTune = meeTune;
+        mMeeTuneSettings = meeTuneSettings;
         mOverlay = overlay;
         mBlurTarget = blurTarget;
-        mContent = overlay.findViewById(R.id.mobile_greet_content);
-        mTitle = overlay.findViewById(R.id.mobile_greet_title);
-        mLine = overlay.findViewById(R.id.mobile_greet_line);
+    }
+
+    private void ensureBuilt() {
+        if (mBuilt) {
+            return;
+        }
+        mBuilt = true;
+        mContent = mOverlay.findViewById(R.id.mobile_greet_content);
+        mTitle = mOverlay.findViewById(R.id.mobile_greet_title);
+        mLine = mOverlay.findViewById(R.id.mobile_greet_line);
         Glass.blur(mOverlay, mBlurTarget);
         mOverlay.setOnClickListener(v -> hide());
 
-        mStats = LayoutInflater.from(activity).inflate(R.layout.item_mobile_greet_stats, mContent, false);
+        mStats = LayoutInflater.from(mActivity).inflate(R.layout.item_mobile_greet_stats, mContent, false);
         mContent.addView(mStats);
         frost(mStats);
         ((TextView) mStats.findViewById(R.id.stats_hero_label)).setText(
-                meeTune ? R.string.meetune_stats_hero_label : R.string.mobile_stats_hero_label);
-        mTimer = LayoutInflater.from(activity).inflate(R.layout.item_mobile_greet_focus, mContent, false);
+                mMeeTune ? R.string.meetune_stats_hero_label : R.string.mobile_stats_hero_label);
+        mTimer = LayoutInflater.from(mActivity).inflate(R.layout.item_mobile_greet_focus, mContent, false);
         mContent.addView(mTimer);
         frost(mTimer);
         mTimer.findViewById(R.id.focus_label).setOnClickListener(this::pickMinutes);
         mTimer.findViewById(R.id.focus_toggle).setOnClickListener(this::toggleTimer);
-        if (meeTune) {
+        if (mMeeTune) {
             // MEETUNE(greeting): give the longer Sleep timer label room beside the button.
             mTimer.setMinimumWidth(mTimer.getLayoutParams().width);
             mTimer.getLayoutParams().width = ViewGroup.LayoutParams.WRAP_CONTENT;
-            addOption(mContent, R.drawable.ic_mobile_settings, R.string.meetune_settings, meeTuneSettings);
+            addOption(mContent, R.drawable.ic_mobile_settings, R.string.meetune_settings, mMeeTuneSettings);
             return;
         }
         mTimer.findViewById(R.id.focus_label).setOnLongClickListener(v -> {
@@ -129,6 +139,7 @@ public final class GreetingOverlay {
     }
 
     public void show() {
+        ensureBuilt();
         mTitle.setText(PERIODS[period(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))]);
         String[] quotes = mActivity.getResources().getStringArray(R.array.mobile_greet_quotes);
         sLastQuote = nextQuote(quotes.length, sLastQuote, new java.util.Random());
@@ -153,7 +164,9 @@ public final class GreetingOverlay {
 
     private void hide() {
         mBack.remove();
-        mTimer.removeCallbacks(mTimerTick);
+        if (mTimer != null) {
+            mTimer.removeCallbacks(mTimerTick);
+        }
         if (mOverlay.getVisibility() != View.VISIBLE) {
             return;
         }

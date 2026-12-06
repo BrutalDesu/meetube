@@ -79,7 +79,9 @@ public final class SheetGlass {
 
     /** Mist: the page behind a dialog's window blurs too (Android 12+, where the device allows it). */
     private static void mistBehind(@Nullable Window window) {
-        if (window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || style(window.getContext()) != STYLE_MIST) {
+        if (window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || PerformanceMode.isEnabled(window.getContext())
+                || style(window.getContext()) != STYLE_MIST) {
             return;
         }
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
@@ -253,6 +255,15 @@ public final class SheetGlass {
     /** {@code tint} 0: the sheets' own. */
     private static void frost(@NonNull View target, @Nullable Window page, @NonNull View cover, float cornerPx,
             boolean live, int tint) {
+        if (PerformanceMode.isEnabled(target.getContext())) {
+            int flat = tint != 0 ? tint
+                    : ThemeMode.isLight(target.getContext()) ? 0xEBFFFFFF : 0xEB141418;
+            target.setBackground(new Backdrop(target, cover, cornerPx, false, flat, false));
+            if (cornerPx > 0) {
+                rim(cover, cornerPx, false);
+            }
+            return;
+        }
         int style = tint == 0 ? style(target.getContext()) : STYLE_GLASS; // the message pill keeps its glass
         if (style == STYLE_AMOLED) {
             // Plain: pure black in the dark theme (AMOLED), white in the light one, no glass.
@@ -541,6 +552,9 @@ public final class SheetGlass {
             mPage.setColorFilter(new ColorMatrixColorFilter(saturate));
             mTint.setColor(tint != 0 ? tint : ContextCompat.getColor(target.getContext(), R.color.meetube_sheet_glass));
             mCorner = corner;
+            if (!live && tint != 0 && !mist) {
+                return;
+            }
             // A drag moves the sheet without redrawing it: redraw so the page stays put underneath.
             target.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
                 @Override

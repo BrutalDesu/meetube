@@ -227,6 +227,7 @@ public class MobileMainApplication extends MainApplication {
         // Keep ALL existing TV init: Conscrypt, GlobalPreferences, multidex, the
         // global exception handler and every other View->Activity mapping.
         super.onCreate();
+        com.newtube.mobile.ui.common.PerformanceMode.init(this);
         com.newtube.mobile.player.Media3PlayerController.applyHdrSetting(this); // MEETUBE(issue #35)
         // MEETUBE(glass): which screen a sheet in its own activity frosts.
         com.newtube.mobile.ui.common.SheetGlass.track(this, com.newtube.mobile.ui.dialog.MobileAppDialogActivity.class);
@@ -257,10 +258,17 @@ public class MobileMainApplication extends MainApplication {
         // resets. The monitor is read-only and logs no SSID, carrier, IP, DNS or account data.
         NetworkDiagnostics.start(this);
 
-        // DIAGNOSTIC LOG (mobile-only): keep this app's own recent logcat lines in memory so
-        // About > "Send diagnostic log" still holds a failure minutes later. Its own thread, and
-        // the logcat spawn waits past launch; nothing is shared unless the user sends it.
-        com.liskovsoft.smartyoutubetv2.common.misc.DiagnosticLog.start(this);
+        // DIAGNOSTIC LOG (mobile-only): deferred past cold launch on a background worker.
+        LaunchMilestones.runAfterFirstFrame(4_000, () -> {
+            Thread initBg = new Thread(() -> {
+                try {
+                    com.liskovsoft.smartyoutubetv2.common.misc.DiagnosticLog.start(MobileMainApplication.this);
+                } catch (Throwable ignored) {
+                }
+            }, "StartupDiagLog");
+            initBg.setDaemon(true);
+            initBg.start();
+        });
 
         // CAPTION DEFAULT MIGRATION (mobile-only, one-shot): the default caption look changed
         // from the TV yellow-on-semi preset to the official app's white-on-semi. The style index
@@ -799,10 +807,18 @@ public class MobileMainApplication extends MainApplication {
                                 context != null ? context : MobileMainApplication.this);
                     }
                 });
-        // MEETUBE(update notify): a new version shows up in the notification shade, app closed or not
-        com.newtube.mobile.update.UpdateNotifyWorker.schedule(this);
-        // MEETUBE(issue #220): new uploads from subscriptions in the notification shade
-        com.newtube.mobile.notify.NewUploadsWorker.schedule(this);
+        // MEETUBE(update notify / subscriptions): defer WorkManager SQLite scheduling past first frame.
+        LaunchMilestones.runAfterFirstFrame(4_000, () -> {
+            Thread workerInit = new Thread(() -> {
+                try {
+                    com.newtube.mobile.update.UpdateNotifyWorker.schedule(MobileMainApplication.this);
+                    com.newtube.mobile.notify.NewUploadsWorker.schedule(MobileMainApplication.this);
+                } catch (Throwable ignored) {
+                }
+            }, "StartupWorkers");
+            workerInit.setDaemon(true);
+            workerInit.start();
+        });
 
         // FEED FIRST-PAINT (mobile-only, round 2): Home's eager row-pad continuations exist to
         // fill short TV shelf rows to MIN_ROW_GROUP_SIZE=5; the phone flattens every row into one

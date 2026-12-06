@@ -71,6 +71,9 @@ public final class AmbientGlow implements Runnable {
 
     /** Until the user sets it: on in the dark theme, off in the light one (a glow on a white page). */
     public static boolean isOn(Context context) {
+        if (com.newtube.mobile.ui.common.PerformanceMode.isEnabled(context)) {
+            return false;
+        }
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON,
                 !com.newtube.mobile.ui.common.ThemeMode.isLight(context));
     }

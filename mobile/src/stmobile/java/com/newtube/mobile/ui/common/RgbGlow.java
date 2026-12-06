@@ -136,7 +136,8 @@ public final class RgbGlow extends View {
         if (mCycle == null) {
             return;
         }
-        if (mShown && hasWindowFocus() && isRgb(getContext())) {
+        if (mShown && hasWindowFocus() && isRgb(getContext())
+                && !PerformanceMode.isEnabled(getContext())) {
             mCycle.resume();
         } else {
             mCycle.pause();
@@ -192,6 +193,9 @@ public final class RgbGlow extends View {
     }
 
     private void drawLights(Canvas canvas) {
+        if (PerformanceMode.isEnabled(getContext())) {
+            return;
+        }
         float w = getWidth();
         float h = getHeight();
         float r = Math.max(w, h);
