@@ -120,3 +120,16 @@ Fork (`origin`): `https://github.com/BrutalDesu/meetube.git`
 - `:mobile:lintStmobileDebug -PtranslationLint` and `:mobile:assembleStmobileRelease` (`lintVitalStmobileRelease`): **passed** with split/universal APKs bundling `libmeetube_dsp.so` (`arm64-v8a`, `armeabi-v7a`, `x86`, `universal`). *(Full unbaselined `:mobile:lintStmobileDebug` reports 2,222 pre-existing upstream errors outside modified files.)*
 - `.github/workflows/build-release.yml` YAML syntax validated via Python `yaml.safe_load`.
 
+## 8. On-Device Hardware Verification & CI Fixes
+
+- **Target Device**: Android 16 tablet (`OPD2203` / `OP59BCL1`, `arm64-v8a` primary ABI, Android API 36 / 16 KB page-size runtime) via ADB (`W8J7XOX8YH9PLZFE`).
+- **Package Install**: Installed `mobile/build/outputs/apk/stmobile/debug/mobile-stmobile-arm64-v8a-debug.apk` (`versionName=3.7.0 Fuego`, `versionCode=30700`, `primaryCpuAbi=arm64-v8a`, debuggable `io.yash.meetube.debug` alongside pre-existing upstream `io.yash.meetube` per `mobile/build.gradle`'s keystoreless `.debug` suffix rule).
+- **Native Library & Audio Pipeline**:
+  - Verified `/proc/<pid>/maps` via `run-as io.yash.meetube.debug` confirming `/data/app/.../lib/arm64/libmeetube_dsp.so` mapped cleanly into memory with zero `UnsatisfiedLinkError`, zero `dlopen` errors, and zero 16 KB alignment warnings.
+  - Verified live 48 kHz `AUDIO_FORMAT_PCM_FLOAT` `AudioTrack` output (`Standby: no`, 0 underruns) across both `MobilePlaybackActivity` video playback and `MeeTuneActivity` music playback.
+  - Verified live UI & JNI flows across `EqualizerSheet` (enable EQ, `Bass Boost` `-6.5 dB` Auto-preamp curve & sliders), `HeadphonePicker` (`AutoEq` zero-regex Rust filter on `"Sony XM5"`), `MobileSearchActivity`, `MeeTuneActivity`, and `MeeTuneSettings` (`MeeTune Equalizer`, `Spatial sound: Wide`, `Library on this phone -> Excluded Phone music folders`) with zero app crashes, ANRs, or audio exceptions.
+- **CI & Submodule Fix**:
+  - Confirmed `.gitmodules` + `BrutalDesu/MediaServiceCore` (`ac9a8341`, public repo) check out cleanly in GitHub Actions (`actions/checkout@v4` with `submodules: recursive`).
+  - Fixed `android-actions/setup-android@v3` failure from run `47623192685` (`Warning: Failed to find package 'tools'`) by setting explicit `packages: platform-tools` and dynamically locating `sdkmanager` under `cmdline-tools` with `PIPESTATUS` SIGPIPE safety in [`.github/workflows/build-release.yml`](.github/workflows/build-release.yml).
+
+
