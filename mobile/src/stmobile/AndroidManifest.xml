@@ -109,7 +109,8 @@
         android:name="com.newtube.mobile.MobileMainApplication"
         android:banner="@drawable/meetube_tv_banner"
         android:theme="@style/Theme.NewTube"
-        android:icon="@drawable/ic_meetube_mark_default"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         tools:replace="android:name,android:theme,android:icon">
 
         <!-- TV autostart (boot, screen on, charger, shutdown...) for the remote control service,
@@ -139,7 +140,7 @@
             android:name="com.newtube.mobile.icon.Default"
             android:enabled="true"
             android:exported="true"
-            android:icon="@mipmap/app_icon"
+            android:icon="@mipmap/ic_launcher"
             android:targetActivity="com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TuneDAC "DAC Dial Play" foreground: strictly centered inside the 66dp (x,y in 21..87) safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Brushed dark-gunmetal outer DAC knob ring (radius 27: [27..81]) -->
+    <path android:pathData="M54,27 A27,27 0 1,1 53.99,27 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="30"
+                android:startY="28"
+                android:endX="78"
+                android:endY="80"
+                android:startColor="#353947"
+                android:centerColor="#1E2029"
+                android:endColor="#121319" />
+        </aapt:attr>
+    </path>
+
+    <!-- Recessed anodized inner dial face (radius 21.8: [32.2..75.8]) -->
+    <path
+        android:strokeColor="#2C303D"
+        android:strokeWidth="0.9"
+        android:pathData="M54,32.2 A21.8,21.8 0 1,1 53.99,32.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="51"
+                android:gradientRadius="22"
+                android:startColor="#1B1D26"
+                android:endColor="#0E0F14" />
+        </aapt:attr>
+    </path>
+
+    <!-- Hi-Res Gold rotary accent arc spanning 270 deg around outer bezel -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.3"
+        android:pathData="M34.91,73.09 A27,27 0 1,1 73.09,73.09">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="32"
+                android:startY="72"
+                android:endX="76"
+                android:endY="36"
+                android:startColor="#A8741D"
+                android:centerColor="#F5B841"
+                android:endColor="#FFD87A" />
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle bottom parametric EQ curve accent inside dial (below Play triangle clearance) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#6EF5B841"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.2"
+        android:pathData="M38.5,68.8 C42.8,68.8 45.2,65.8 49.4,65.8 C53.4,65.8 55.4,70.2 59.6,70.0 C63.6,69.8 66.0,67.0 69.8,68.0" />
+
+    <!-- Milled rotary level indicator pip at top-right bezel chamfer -->
+    <path
+        android:fillColor="#F5B841"
+        android:pathData="M66.2,40.4 A1.45,1.45 0 1,1 66.19,40.4 Z" />
+
+    <!-- Sharp, modern rounded Play triangle: YouTube crimson fading toward Hi-Res gold -->
+    <path android:pathData="M46.5,43.8 Q46.5,41.2 48.9,42.5 L64.8,51.2 Q67.1,52.5 64.8,53.8 L48.9,62.5 Q46.5,63.8 46.5,61.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="46.5"
+                android:startY="42.2"
+                android:endX="66.5"
+                android:endY="57.0"
+                android:startColor="#FF2A3C"
+                android:centerColor="#FF5238"
+                android:endColor="#F5B841" />
+        </aapt:attr>
+    </path>
+</vector>
