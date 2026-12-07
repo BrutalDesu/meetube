@@ -87,6 +87,8 @@ final class MusicApi {
         String downloadSpeed;
         /** Optional lossless / Hi-Res badge shown on external addon tracks (e.g. FLAC 24-bit/96 kHz). */
         @Nullable String qualityBadge;
+        /** Local/remote insertion time when the source reports one, milliseconds since epoch; 0 means unknown. */
+        long addedAtMs;
 
         boolean playable() {
             return videoId != null;
@@ -177,27 +179,36 @@ final class MusicApi {
      * users with large collections see all saved playlists and albums rather than the first page.
      */
     private static void restOfLibrary(Context context, JSONObject firstPage, List<Shelf> shelves) {
+        restOfLibrary(firstPage, shelves, 12, token -> // ponytail: 12-page library safety cap
+                post(context, "browse", new JSONObject().put("continuation", token)));
+    }
+
+    /** Testable, ordered library pagination; token-only pages are followed and empty pages do not end a continuation. */
+    private static void restOfLibrary(JSONObject firstPage, List<Shelf> shelves, int maxPages,
+                                       ContinuationFetcher fetcher) {
         Set<String> seenTokens = new HashSet<>();
         JSONObject page = firstPage;
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < maxPages; i++) {
             String token = findContinuationToken(page.opt(i == 0 ? "contents" : "continuationContents"), 0);
-            if (token == null && i > 0) token = findContinuationToken(page.opt("onResponseReceivedActions"), 0);
+            if (token == null) token = findContinuationToken(page.opt("onResponseReceivedActions"), 0);
+            if (token == null) token = findContinuationToken(page.opt("onResponseReceivedEndpoints"), 0);
             if (token == null || !seenTokens.add(token)) return;
             try {
-                page = post(context, "browse", new JSONObject().put("continuation", token));
+                page = fetcher.fetch(token);
             } catch (Exception e) {
                 android.util.Log.w("MusicApi", "library continuation failed: " + e);
-                return;
+                return; // preserve first + already appended pages
             }
+            if (page == null) return;
             List<Shelf> extra = new ArrayList<>();
             walk(page.opt("continuationContents"), extra);
             JSONObject appended = find(page.opt("onResponseReceivedActions"), "appendContinuationItemsAction");
+            if (appended == null) appended = find(page.opt("onResponseReceivedEndpoints"), "appendContinuationItemsAction");
             if (appended != null) {
                 Shelf more = new Shelf();
                 items(appended.optJSONArray("continuationItems"), more);
                 add(extra, more);
             }
-            if (extra.isEmpty()) return;
             for (Shelf s : extra) {
                 if (!shelves.isEmpty() && (s.title == null || s.title.equals(shelves.get(shelves.size() - 1).title))) {
                     shelves.get(shelves.size() - 1).items.addAll(s.items);
@@ -408,7 +419,7 @@ final class MusicApi {
     /** Deletes a playlist the account made. Someone else's playlist is refused (an HTTP error throws). */
     static void deletePlaylist(Context context, String playlistId) throws Exception {
         post(context, "playlist/delete", new JSONObject().put("playlistId", playlistId));
-        PAGES.remove("VL" + playlistId);
+        forgetPage("VL" + playlistId);
     }
 
     /** Renames a playlist the account made; throws when YouTube Music refuses it. */
@@ -418,7 +429,28 @@ final class MusicApi {
                         .put("action", "ACTION_SET_PLAYLIST_NAME").put("playlistName", name))));
         String status = result.optString("status", "STATUS_SUCCEEDED");
         if (!"STATUS_SUCCEEDED".equals(status)) throw new IOException("YouTube Music: " + status);
-        PAGES.remove("VL" + playlistId);
+        forgetPage("VL" + playlistId);
+    }
+
+    /**
+     * Remove one track from a saved/made YouTube Music playlist. {@code browseId} may be {@code VLPL...}
+     * / {@code VLOLAK...} / {@code VLLM}; the edit API takes the playlist id without the leading {@code VL}.
+     */
+    static void removeFromPlaylist(Context context, String browseId, String videoId) throws Exception {
+        if (browseId == null || videoId == null || videoId.isEmpty()) return;
+        String playlistId = browseId.startsWith("VL") && browseId.length() > 2 ? browseId.substring(2) : browseId;
+        JSONObject result = post(context, "browse/edit_playlist", new JSONObject().put("playlistId", playlistId)
+                .put("actions", new JSONArray().put(new JSONObject()
+                        .put("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID").put("removedVideoId", videoId))));
+        String status = result.optString("status", "STATUS_SUCCEEDED");
+        if (!"STATUS_SUCCEEDED".equals(status)) throw new IOException("YouTube Music: " + status);
+        forgetPage(browseId.startsWith("VL") ? browseId : "VL" + playlistId);
+    }
+
+    /** PAGES keys append params + signed-in; drop every variant for this browse id. */
+    private static void forgetPage(String browseId) {
+        String prefix = browseId + "|";
+        PAGES.keySet().removeIf(key -> key.startsWith(prefix));
     }
 
     /**

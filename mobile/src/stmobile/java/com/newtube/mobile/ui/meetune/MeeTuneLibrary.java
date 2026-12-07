@@ -127,7 +127,8 @@ public final class MeeTuneLibrary {
             for (MusicApi.Item song : songs) {
                 if (song.videoId == null || !have.add(song.videoId)) continue;
                 list.put(new JSONObject().put("v", song.videoId).put("t", song.title)
-                        .put("a", song.artist != null ? song.artist : MeeTune.artist(song.subtitle)).put("art", song.art));
+                        .put("a", song.artist != null ? song.artist : MeeTune.artist(song.subtitle)).put("art", song.art)
+                        .put("added_at", System.currentTimeMillis()));
                 added++;
             }
             p.put("songs", list);
@@ -203,9 +204,27 @@ public final class MeeTuneLibrary {
     }
 
     static synchronized void setPinned(Context c, String browseId, boolean pinned) {
+        setPinned(c, browseId, null, pinned);
+    }
+
+    /** Pin any local, saved or remote playlist/album; remote pages are remembered on the phone only. */
+    static synchronized void setPinned(Context c, String browseId, @Nullable MusicApi.Item head, boolean pinned) {
+        if (browseId == null || browseId.isEmpty()) return;
         JSONObject library = load(c);
         JSONObject o = isPlaylist(browseId) ? playlist(library, browseId) : saved(library, browseId);
         try {
+            if (o == null && pinned && !isPlaylist(browseId)) {
+                JSONArray all = library.optJSONArray("saved");
+                if (all == null) {
+                    all = new JSONArray();
+                    library.put("saved", all);
+                }
+                o = new JSONObject().put("b", browseId)
+                        .put("t", head != null && head.title != null ? head.title : browseId)
+                        .put("s", head != null ? (head.artist != null ? head.artist : head.subtitle) : null)
+                        .put("art", head != null ? head.art : null);
+                all.put(o);
+            }
             if (o != null) o.put("pinned", pinned);
         } catch (JSONException ignored) {
         }
@@ -268,6 +287,7 @@ public final class MeeTuneLibrary {
             item.artist = o.optString("a", null);
             item.subtitle = item.artist;
             item.art = o.optString("art", null);
+            item.addedAtMs = o.optLong("added_at", 0L);
             shelf.items.add(item);
         }
         List<MusicApi.Shelf> shelves = new ArrayList<>();
@@ -359,7 +379,7 @@ public final class MeeTuneLibrary {
         LinearLayout content = new LinearLayout(a);
         PopupWindow popup = MeeTuneSongMenu.glassPopup(a, content, 250, 28);
         boolean pinned = isPinned(a, id);
-        MeeTuneSongMenu.row(content, R.drawable.ic_menu_pin, a.getString(pinned ? R.string.meetune_unpin : R.string.meetune_pin), null, () -> {
+        MeeTuneSongMenu.row(content, R.drawable.ic_menu_pin, a.getString(pinned ? R.string.meetune_unpin : R.string.meetune_pin_to_top), null, () -> {
             popup.dismiss();
             setPinned(a, id, !pinned);
         });

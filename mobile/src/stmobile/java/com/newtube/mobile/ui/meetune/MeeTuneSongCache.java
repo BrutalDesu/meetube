@@ -48,6 +48,27 @@ public final class MeeTuneSongCache {
     private MeeTuneSongCache() {
     }
 
+    /** Cache an entire visible playlist in order, one song at a time; already local/cached streams are skipped by `cache`. */
+    public static void fetchAll(Context context, List<String> videoIds) {
+        if (videoIds == null || videoIds.isEmpty() || SabrSourcePreference.isPreferred(context.getApplicationContext())) return;
+        Context app = context.getApplicationContext();
+        List<String> ids = new java.util.ArrayList<>(videoIds);
+        WORKER.execute(() -> {
+            for (String videoId : ids) {
+                if (videoId == null || videoId.isEmpty() || MeeTuneLocal.is(videoId)
+                        || com.newtube.mobile.addons.AddonModels.isAddonUri(videoId)) continue;
+                sTarget = videoId;
+                try {
+                    if (DownloadsBridge.instance(app).localSongUri(videoId) != null) continue;
+                    cache(app, videoId, null);
+                } catch (Exception e) {
+                    Log.d(TAG, "playlist cache " + videoId + " failed: " + e); // keep going with remaining songs
+                }
+            }
+            sTarget = null;
+        });
+    }
+
     /** Fetch {@code videoId} in {@code formatId}'s format ("251", "251-drc"; null: the best Opus). */
     public static void fetch(Context context, String videoId, @Nullable String formatId) {
         if (videoId == null || MeeTuneLocal.is(videoId) || videoId.equals(sTarget)) return;
