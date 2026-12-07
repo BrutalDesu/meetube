@@ -122,6 +122,10 @@ public final class MeeTunePlayerSkin {
     private final TextView mElapsed;
     private final TextView mRemaining;
     private final ImageView mPlay;
+    private final View mPlayPill;
+    private final TextView mPlayLabel;
+    private final View mNowHeader;
+    private final TextView mNowArtist;
     private final SeekBar mVolume;
     private final AudioManager mAudio;
     private boolean mSeeking;
@@ -154,6 +158,8 @@ public final class MeeTunePlayerSkin {
     private final TextView mAutoMixBadge;
     private final View mMixNextButton;
     private final android.graphics.drawable.Drawable mLyricsButtonBg;
+    private final android.graphics.drawable.Drawable mQueueButtonBg;
+    private final View mQueueButton;
     @Nullable
     private Lyrics mLyrics;
     /** The menu's Lyrics offset, this song's: a positive one lights each line sooner. */
@@ -231,7 +237,12 @@ public final class MeeTunePlayerSkin {
         mSeek = mRoot.findViewById(R.id.meetune_player_seek);
         mElapsed = mRoot.findViewById(R.id.meetune_player_elapsed);
         mRemaining = mRoot.findViewById(R.id.meetune_player_remaining);
+        mPlayPill = mRoot.findViewById(R.id.meetune_player_play_pill);
         mPlay = mRoot.findViewById(R.id.meetune_player_play);
+        mPlayLabel = mRoot.findViewById(R.id.meetune_player_play_label);
+        mPlay.setColorFilter(0xFF151218);
+        mNowHeader = mRoot.findViewById(R.id.meetune_player_now_header);
+        mNowArtist = mRoot.findViewById(R.id.meetune_player_now_artist);
         mVolume = mRoot.findViewById(R.id.meetune_player_volume);
         mAudio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
         mPage = mRoot.findViewById(R.id.meetune_player_lyrics_page);
@@ -254,6 +265,8 @@ public final class MeeTunePlayerSkin {
             });
         }
         mLyricsButtonBg = mLyricsButton.getBackground();
+        mQueueButton = mRoot.findViewById(R.id.meetune_player_queue);
+        mQueueButtonBg = mQueueButton.getBackground();
         mQueuePage = mRoot.findViewById(R.id.meetune_player_queue_page);
         mQueueClose = mRoot.findViewById(R.id.meetune_player_queue_close);
         mQueueSearch = mRoot.findViewById(R.id.meetune_player_queue_search);
@@ -290,7 +303,19 @@ public final class MeeTunePlayerSkin {
             }
         });
         mArt.setClipToOutline(true);
-        ((FadeImage) mArt).setFeather(true);
+        if (mCanvas != null) {
+            mCanvas.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), Math.max(mArtCorner, mArtRest));
+                }
+            });
+            mCanvas.setClipToOutline(true);
+        }
+        mArtRest = 20f * mArt.getResources().getDisplayMetrics().density;
+        mArt.setElevation(12f * mArt.getResources().getDisplayMetrics().density);
+        ((FadeImage) mArt).setFeather(false);
+        ((FadeImage) mArt).setFade(0f);
         // The art at the top, full width, as tall as its own shape: a square cover square, a wide
         // video still whole (never cropped to its middle).
         mArt.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitArt());
@@ -324,11 +349,12 @@ public final class MeeTunePlayerSkin {
             mRoot.getLocationOnScreen(at);
             int below = Math.max(0, top - (at[1] - Math.round(mRoot.getTranslationY())));
             handle.setTranslationY(below);
+            if (mNowHeader != null) mNowHeader.setTranslationY(below);
             mQueueClose.setTranslationY(below);
             padPageTop();
         });
         mControlsColumn.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> padPage());
-        mButtonRow = (View) mRoot.findViewById(R.id.meetune_player_queue).getParent().getParent().getParent();
+        mButtonRow = mRoot.findViewById(R.id.meetune_player_actions_glass);
         mRoot.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             applyLand();
             if (mLand) mRoot.post(this::fitArt); // the handle may have moved (status bar): the card stays under it
@@ -353,9 +379,9 @@ public final class MeeTunePlayerSkin {
             taps.onTouchEvent(event);
             return false; // the page still takes the touch itself
         });
-        bounce(mPlay, () -> {
+        bounce(mPlayPill, () -> {
             mControls.playPause();
-            mPlay.postDelayed(this::update, 100);
+            mPlayPill.postDelayed(this::update, 100);
         });
         bounce(mRoot.findViewById(R.id.meetune_player_previous), () -> {
             ((GlowIcon) mRoot.findViewById(R.id.meetune_player_previous)).dash(-1);
@@ -367,12 +393,16 @@ public final class MeeTunePlayerSkin {
             ((GlowIcon) mRoot.findViewById(R.id.meetune_player_next)).dash(1);
             mControls.next();
         });
-        glassPress(mPlay);
-        for (int id : new int[] {R.id.meetune_player_previous, R.id.meetune_player_next}) {
-            mRoot.findViewById(id).setBackground(null); // no splash: their arrows' slide is the feedback
+        studioPlayPress(mPlayPill);
+        android.widget.ImageView shareBtn = mRoot.findViewById(R.id.meetune_player_share);
+        if (shareBtn != null) {
+            shareBtn.setColorFilter(0xFF151218);
+            bounce(shareBtn, this::share);
         }
         bounce(mLike, this::like);
-        bounce(mRoot.findViewById(R.id.meetune_player_more), mControls::more);
+        android.widget.ImageView moreBtn = mRoot.findViewById(R.id.meetune_player_more);
+        if (moreBtn != null) moreBtn.setColorFilter(0xFF151218);
+        bounce(moreBtn != null ? moreBtn : mRoot.findViewById(R.id.meetune_player_more), mControls::more);
         bounce(mLyricsButton, () -> setMode(mMode == NORMAL ? LYRICS : NORMAL));
         bounce(mHeadLike, this::like);
         bounce(mHeadMore, () -> {
@@ -470,8 +500,7 @@ public final class MeeTunePlayerSkin {
         }
         initCanvas();
         showOutput();
-        mRoot.findViewById(R.id.meetune_player_info).setOnClickListener(v ->
-                showDevice(mRoot.findViewById(R.id.meetune_player_device).getVisibility() != View.VISIBLE));
+        mRoot.findViewById(R.id.meetune_player_info).setOnClickListener(v -> showOutputDetailsSheet());
         if (mAudio != null) { // a speaker or headset connecting or leaving renames the line at once
             android.media.AudioDeviceCallback devices = new android.media.AudioDeviceCallback() {
                 @Override
@@ -976,6 +1005,226 @@ public final class MeeTunePlayerSkin {
         if (device) mRoot.postDelayed(mShowFormat, 10_000);
     }
 
+    /** Rich Audiophile Signal Path & Hardware Output modal bottom sheet shown when tapping the compact output chip. */
+    private void showOutputDetailsSheet() {
+        Context ctx = mRoot.getContext();
+        com.newtube.mobile.ui.common.Haptics.click(mRoot.findViewById(R.id.meetune_player_info));
+        com.google.android.material.bottomsheet.BottomSheetDialog sheet =
+                com.newtube.mobile.ui.common.Haptics.watch(new com.google.android.material.bottomsheet.BottomSheetDialog(ctx));
+        float dp = ctx.getResources().getDisplayMetrics().density;
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.bg_mobile_sheet);
+        int padH = Math.round(20 * dp);
+        root.setPadding(padH, Math.round(10 * dp), padH, Math.round(18 * dp));
+
+        View handle = new View(ctx);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(Math.round(36 * dp), Math.round(4 * dp));
+        hLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = Math.round(12 * dp);
+        handle.setLayoutParams(hLp);
+        handle.setBackgroundResource(R.drawable.bg_mobile_sheet_handle);
+        root.addView(handle);
+
+        TextView heading = new TextView(ctx);
+        heading.setText("Audio Output & Signal Path");
+        heading.setTextColor(0xFFFFFFFF);
+        heading.setTextSize(17f);
+        heading.setTypeface(null, android.graphics.Typeface.BOLD);
+        root.addView(heading);
+
+        // 1. Live Stream & Source Decode
+        Format fmt = mControls.audioFormat();
+        com.newtube.mobile.dsp.RustAudioEngine eng = com.newtube.mobile.dsp.RustAudioEngine.get();
+        com.newtube.mobile.dsp.RustAudioEngine.MixSnapshot snap = eng.isAnyRustActive() ? eng.getMixSnapshot() : null;
+        StringBuilder src = new StringBuilder();
+        if (fmt != null) {
+            String mime = fmt.sampleMimeType != null ? fmt.sampleMimeType : fmt.codecs;
+            String codec = MimeTypes.AUDIO_OPUS.equals(mime) ? "OPUS"
+                    : MimeTypes.AUDIO_E_AC3_JOC.equals(mime) ? "Dolby Atmos"
+                    : MimeTypes.AUDIO_E_AC3.equals(mime) || MimeTypes.AUDIO_AC3.equals(mime) ? "Dolby Digital"
+                    : MimeTypes.AUDIO_AAC.equals(mime) || (mime != null && mime.startsWith("mp4a")) ? "AAC"
+                    : mime != null ? mime.replace("audio/", "").toUpperCase(Locale.US) : "PCM";
+            src.append(codec);
+            if (fmt.bitrate > 0) src.append(" · ").append(Math.round(fmt.bitrate / 1000f)).append(" kbps");
+            if (fmt.sampleRate > 0) src.append(" · ").append(formatKhz(fmt.sampleRate));
+            if (fmt.channelCount > 0) src.append(" · ").append(fmt.channelCount == 1 ? "Mono" : fmt.channelCount == 2 ? "Stereo" : fmt.channelCount + " ch");
+        } else if (snap != null && !snap.deckCodec.isEmpty()) {
+            src.append(snap.deckCodec).append(" · ").append(snap.deckBits).append("-bit · ").append(formatKhz(snap.deckSampleRateHz));
+        } else {
+            src.append(com.newtube.mobile.player.AudioPathMonitor.badge());
+        }
+        addSignalRow(root, dp, "Source Stream", src.toString());
+
+        // 2. Hardware Audio Output Route
+        android.media.AudioDeviceInfo outDev = output();
+        String devName = outDev != null && outDev.getProductName() != null && outDev.getProductName().length() > 0
+                ? outDev.getProductName().toString()
+                : ctx.getString(R.string.meetune_this_phone);
+        String routeType = describeDeviceType(outDev);
+        StringBuilder routeInfo = new StringBuilder(devName).append(" (").append(routeType).append(")");
+        if (snap != null && snap.aaudioOpen) {
+            routeInfo.append("\nAAudio Float32 · ").append(formatKhz(snap.sampleRateHz)).append(" HAL");
+        } else if (com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isEnabled(ctx)) {
+            routeInfo.append("\nUSB Bit-Perfect Direct (DSP Bypassed)");
+        } else {
+            routeInfo.append("\nAudioTrack · Rust Master Chain");
+        }
+        if (outDev != null && android.os.Build.VERSION.SDK_INT >= 23) {
+            int[] rates = outDev.getSampleRates();
+            if (rates != null && rates.length > 0) {
+                StringBuilder rStr = new StringBuilder();
+                int count = Math.min(rates.length, 4);
+                for (int i = 0; i < count; i++) {
+                    if (i > 0) rStr.append(", ");
+                    rStr.append(formatKhz(rates[i]));
+                }
+                routeInfo.append(" · HW ").append(rStr);
+            }
+        }
+        addSignalRow(root, dp, "Output Device", routeInfo.toString());
+
+        // 3. 64-bit Rust DSP Pipeline
+        java.util.List<String> dspParts = new java.util.ArrayList<>();
+        if (com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isEnabled(ctx)) {
+            dspParts.add("Bit-Perfect Bypass");
+        } else {
+            dspParts.add("64-bit f64 Core");
+            dspParts.add("EQ: " + com.newtube.mobile.ui.settings.EqualizerSheet.summary(ctx));
+            String hp = com.newtube.mobile.player.HeadphoneEq.name(ctx);
+            if (hp != null && !hp.isEmpty()) dspParts.add("AutoEQ: " + hp);
+            int bs2b = com.newtube.mobile.ui.meetune.MeeTune.bs2bMode(ctx);
+            if (bs2b > 0) dspParts.add("BS2B Crossfeed");
+            if (com.newtube.mobile.ui.meetune.MeeTune.irEnabled(ctx)) dspParts.add("IR Convolver");
+            if (com.newtube.mobile.ui.meetune.MeeTuneSpatial.level(ctx) > 0) dspParts.add("Spatial HRTF");
+            if (com.newtube.mobile.ui.meetune.MeeTune.lufsEnabled(ctx)) {
+                String lufs = snap != null
+                        ? String.format(Locale.US, "LUFS %.1f dB (%.1f dB gain)", snap.lufsDb, snap.lufsGainDb)
+                        : "ITU-R LUFS";
+                dspParts.add(lufs);
+            }
+        }
+        addSignalRow(root, dp, "DSP Pipeline", android.text.TextUtils.join(" · ", dspParts));
+
+        // 4. Dual-Deck Auto-Mix Engine
+        int mixMode = com.newtube.mobile.ui.meetune.MeeTune.mixMode(ctx);
+        String modeLabel = mixMode == com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_SMART_DJ ? "Auto-Mix"
+                : mixMode == com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_SMOOTH ? "Smooth Crossfade" : "Gapless";
+        StringBuilder mixDesc = new StringBuilder(modeLabel);
+        if (mixMode != com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_GAPLESS) {
+            mixDesc.append(" (").append(com.newtube.mobile.ui.meetune.MeeTune.mixWindowSeconds(ctx)).append(" s)");
+        }
+        if (snap != null) {
+            double[] beats = eng.getDeckBeatInfo(snap.activeDeck);
+            if (beats != null && beats[0] > 40.0) {
+                mixDesc.append(" · ").append(Math.round(beats[0])).append(" BPM");
+            }
+            mixDesc.append(" · Deck ").append(snap.activeDeck == 0 ? "A" : "B")
+                    .append(String.format(Locale.US, " (%.1f s buf)", snap.bufferedMs / 1000.0));
+        }
+        addSignalRow(root, dp, "Auto-Mix", mixDesc.toString());
+
+        // Quick action footer row
+        LinearLayout actions = new LinearLayout(ctx);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(0, Math.round(12 * dp), 0, 0);
+
+        TextView eqBtn = makeSheetButton(ctx, dp, "Equalizer & DSP");
+        eqBtn.setOnClickListener(btn -> {
+            sheet.dismiss();
+            com.newtube.mobile.ui.settings.EqualizerSheet.create(ctx).show();
+        });
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(0, Math.round(38 * dp), 1f);
+        actions.addView(eqBtn, btnLp);
+
+        View spacer = new View(ctx);
+        actions.addView(spacer, new LinearLayout.LayoutParams(Math.round(8 * dp), 1));
+
+        TextView outBtn = makeSheetButton(ctx, dp, "Switch Output");
+        outBtn.setOnClickListener(btn -> {
+            sheet.dismiss();
+            mControls.cast();
+        });
+        actions.addView(outBtn, new LinearLayout.LayoutParams(0, Math.round(38 * dp), 1f));
+
+        if (eng.isAnyRustActive() && mixMode != com.newtube.mobile.ui.meetune.MeeTune.MIX_MODE_GAPLESS) {
+            View mixSpacer = new View(ctx);
+            actions.addView(mixSpacer, new LinearLayout.LayoutParams(Math.round(8 * dp), 1));
+            TextView mixBtn = makeSheetButton(ctx, dp, "Mix Next");
+            mixBtn.setOnClickListener(btn -> {
+                sheet.dismiss();
+                mControls.mixNextNow();
+            });
+            actions.addView(mixBtn, new LinearLayout.LayoutParams(0, Math.round(38 * dp), 1f));
+        }
+        root.addView(actions);
+
+        sheet.setContentView(root);
+        sheet.show();
+    }
+
+    private static String formatKhz(int hz) {
+        if (hz <= 0) return "48 kHz";
+        float k = hz / 1000f;
+        return (k == Math.round(k) ? String.valueOf(Math.round(k)) : String.format(Locale.US, "%.1f", k)) + " kHz";
+    }
+
+    private static String describeDeviceType(@Nullable android.media.AudioDeviceInfo info) {
+        if (info == null) return "System Route";
+        switch (info.getType()) {
+            case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+            case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+            case android.media.AudioDeviceInfo.TYPE_BLE_HEADSET:
+            case android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER:
+                return "Bluetooth Audio";
+            case android.media.AudioDeviceInfo.TYPE_USB_DEVICE:
+            case android.media.AudioDeviceInfo.TYPE_USB_ACCESSORY:
+            case android.media.AudioDeviceInfo.TYPE_USB_HEADSET:
+                return "USB DAC";
+            case android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                return "Wired Audio";
+            case android.media.AudioDeviceInfo.TYPE_HDMI:
+            case android.media.AudioDeviceInfo.TYPE_HDMI_ARC:
+                return "HDMI";
+            case android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:
+            default:
+                return "Built-in Speaker";
+        }
+    }
+
+    private static void addSignalRow(LinearLayout parent, float dp, String label, String value) {
+        TextView k = new TextView(parent.getContext());
+        k.setText(label.toUpperCase(Locale.US));
+        k.setTextColor(0x8CFFFFFF);
+        k.setTextSize(10.5f);
+        k.setLetterSpacing(0.08f);
+        k.setTypeface(null, android.graphics.Typeface.BOLD);
+        k.setPadding(0, Math.round(11 * dp), 0, Math.round(2 * dp));
+        parent.addView(k);
+
+        TextView v = new TextView(parent.getContext());
+        v.setText(value);
+        v.setTextColor(0xF2FFFFFF);
+        v.setTextSize(13.5f);
+        parent.addView(v);
+    }
+
+    private static TextView makeSheetButton(Context ctx, float dp, String text) {
+        TextView b = new TextView(ctx);
+        b.setText(text);
+        b.setTextColor(0xFFFFFFFF);
+        b.setTextSize(13f);
+        b.setTypeface(null, android.graphics.Typeface.BOLD);
+        b.setGravity(android.view.Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(10 * dp);
+        bg.setColor(0x20FFFFFF);
+        bg.setStroke(Math.max(1, Math.round(0.75f * dp)), 0x33FFFFFF);
+        b.setBackground(bg);
+        return b;
+    }
+
     private boolean mFormatPending;
     @Nullable
     private Format mShownFormat;
@@ -1001,7 +1250,7 @@ public final class MeeTunePlayerSkin {
     }
 
     private void blurPill(boolean out, long ms) {
-        View content = ((ViewGroup) mRoot.findViewById(R.id.meetune_player_info)).getChildAt(0);
+        View content = mRoot.findViewById(R.id.meetune_player_info_inner);
         float dp = content.getResources().getDisplayMetrics().density;
         android.animation.ValueAnimator blur = android.animation.ValueAnimator.ofFloat(out ? 0f : 1f, out ? 1f : 0f);
         blur.setDuration(ms);
@@ -1047,16 +1296,13 @@ public final class MeeTunePlayerSkin {
         mFormat.setText(codec);
         mShownFormat = format;
         java.util.List<String> specs = new java.util.ArrayList<>();
-        if (format.bitrate > 0) specs.add(Math.round(format.bitrate / 1000f) + " kbps");
+        if (format.bitrate > 0) specs.add(Math.round(format.bitrate / 1000f) + "k");
         if (format.sampleRate > 0) {
             float khz = format.sampleRate / 1000f;
             specs.add((khz == Math.round(khz) ? String.valueOf(Math.round(khz)) : String.format(Locale.US, "%.1f", khz)) + " kHz");
         }
-        if (format.channelCount == 1) specs.add("Mono");
-        else if (format.channelCount == 2) specs.add("Stereo");
-        else if (format.channelCount > 2) specs.add(format.channelCount == 6 ? "5.1" : format.channelCount == 8 ? "7.1" : format.channelCount + " ch");
-        if (mVideo != null && mVideo.localUri != null && !mVideoSong) specs.add("On phone"); // a video song streams
-        sub.setText(android.text.TextUtils.join("  ·  ", specs));
+        if (mVideo != null && mVideo.localUri != null && !mVideoSong) specs.add("Local");
+        sub.setText(android.text.TextUtils.join(" · ", specs));
     }
 
     /**
@@ -1121,7 +1367,6 @@ public final class MeeTunePlayerSkin {
         public EqBars(Context context, AttributeSet attrs) {
             super(context, attrs);
             mBar.setColor(0xFF5BE38A);
-            mBar.setShadowLayer(6 * getResources().getDisplayMetrics().density, 0, 0, 0xCC5BE38A); // the glow
             // A shadow on shapes needs software before Android 9; after, a software layer redrawn every
             // frame cost the whole player a frame's worth of GPU, menu pop-ins included.
             if (Build.VERSION.SDK_INT < 28) setLayerType(LAYER_TYPE_SOFTWARE, null);
@@ -1139,14 +1384,12 @@ public final class MeeTunePlayerSkin {
             if (from == color) return;
             if (!isAttachedToWindow()) { // not shown yet: nothing to ease from
                 mBar.setColor(color);
-                mBar.setShadowLayer(6 * getResources().getDisplayMetrics().density, 0, 0, (color & 0x00FFFFFF) | 0xCC000000);
                 return;
             }
             android.animation.ValueAnimator shift = android.animation.ValueAnimator.ofArgb(from, color).setDuration(600);
             shift.addUpdateListener(a -> {
                 int c = (int) a.getAnimatedValue();
                 mBar.setColor(c);
-                mBar.setShadowLayer(6 * getResources().getDisplayMetrics().density, 0, 0, (c & 0x00FFFFFF) | 0xCC000000);
                 invalidate();
             });
             shift.start();
@@ -1162,7 +1405,7 @@ public final class MeeTunePlayerSkin {
         protected void onDraw(android.graphics.Canvas canvas) {
             // Under a menu or sheet the bars rest, so the player stops redrawing while it pops in.
             boolean moving = mPlaying && hasWindowFocus();
-            mMotion = Math.max(0f, Math.min(1f, mMotion + (moving ? 0.08f : -0.06f)));
+            mMotion = Math.max(0f, Math.min(1f, mMotion + (moving ? 0.16f : -0.12f)));
             // MEETUNE: drawn inside the padding, which holds the glow; at the edge it was cut square.
             canvas.save();
             canvas.translate(getPaddingLeft(), getPaddingTop());
@@ -1178,7 +1421,10 @@ public final class MeeTunePlayerSkin {
                 canvas.drawRoundRect(mRect, bar / 2, bar / 2, mBar);
             }
             canvas.restore();
-            if (moving || mMotion > 0f) postInvalidateOnAnimation();
+            if ((moving || mMotion > 0f) && isShown() && hasWindowFocus()
+                    && com.newtube.mobile.dsp.DspLifecycle.isUiActive()) {
+                postInvalidateDelayed(120);
+            }
         }
     }
 
@@ -1223,7 +1469,7 @@ public final class MeeTunePlayerSkin {
             view.setOutlineProvider(new android.view.ViewOutlineProvider() {
                 @Override
                 public void getOutline(View v, android.graphics.Outline outline) {
-                    outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), v.getHeight() / 2f); // round, or a pill
+                    outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), ((GlassView) v).corner());
                 }
             });
             view.setClipToOutline(true);
@@ -1377,33 +1623,47 @@ public final class MeeTunePlayerSkin {
             fitLandArt();
             return;
         }
-        int width = mArt.getWidth();
-        if (width == 0) return;
+        int rootW = mRoot.getWidth();
+        if (rootW == 0) return;
+        float dp = mRoot.getResources().getDisplayMetrics().density;
         ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) mArt.getLayoutParams();
-        int height = Math.round(width * mArtShape);
-        // A wide cover (a video's 16:9 frame) no longer hugs the top under the status bar: it sits in
-        // the middle of the space above the song's name. A square one still fills it from the top.
         View controls = mRoot.findViewById(R.id.meetune_player_controls);
-        int top = height < width && controls.getTop() > height ? (controls.getTop() - height) / 2 : 0;
-        if ((height < width || mCanvasClip != null) && !mVideoSong) {
-            // No gap over the pill: a moving cover gets all the room down to it (shown whole, at its foot),
-            // a wide still one sits on it.
-            View pill = mRoot.findViewById(R.id.meetune_player_best_part);
-            View name = pill.getVisibility() != View.GONE ? pill : mRoot.findViewById(R.id.meetune_player_title_row);
-            int foot = controls.getTop() + name.getTop() - Math.round(6 * mRoot.getResources().getDisplayMetrics().density);
-            int under = bars().top + Math.round(28 * mRoot.getResources().getDisplayMetrics().density); // clear of the bar and the handle
-            if (canvasTall() && mRoot.getHeight() > 0) { // full screen
-                height = mRoot.getHeight();
-                top = 0;
-            } else if (mCanvasClip != null && foot > under) {
-                height = foot - under;
-                top = under;
-            } else if (foot > height) {
-                top = foot - height;
+        View handle = mRoot.findViewById(R.id.meetune_player_handle);
+        int under = (mNowHeader != null && mNowHeader.getVisibility() == View.VISIBLE)
+                ? mNowHeader.getTop() + Math.round(mNowHeader.getTranslationY()) + mNowHeader.getHeight() + Math.round(10 * dp)
+                : handle.getTop() + Math.round(handle.getTranslationY()) + handle.getHeight() + Math.round(14 * dp);
+        if (canvasTall() && mRoot.getHeight() > 0 && !mVideoSong) {
+            mArtRest = 0f;
+            if (mNowHeader != null) mNowHeader.setVisibility(View.GONE);
+            mArt.invalidateOutline();
+            if (params.width != ViewGroup.LayoutParams.MATCH_PARENT || params.height != mRoot.getHeight()
+                    || params.leftMargin != 0 || params.topMargin != 0) {
+                params.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                params.height = mRoot.getHeight();
+                params.leftMargin = 0;
+                params.topMargin = 0;
+                mArt.setLayoutParams(params);
             }
+            return;
         }
-        if (params.height != height || params.topMargin != top) {
+        mArtRest = 16f * dp;
+        if (mNowHeader != null && !mLand && mMode == NORMAL && !mVideoSong) {
+            mNowHeader.setVisibility(View.VISIBLE);
+        }
+        mArt.invalidateOutline();
+        int foot = controls.getTop() > under ? controls.getTop() - Math.round(14 * dp) : mRoot.getHeight();
+        int availH = Math.max(0, foot - under);
+        int side = Math.max(0, Math.min(availH > 0 ? availH : rootW, rootW - Math.round(56 * dp)));
+        int height = Math.round(side * mArtShape);
+        if (mCanvasClip != null && !mVideoSong && foot > under) {
+            height = Math.min(availH, Math.max(side, availH));
+        }
+        int left = Math.max(0, (rootW - side) / 2);
+        int top = availH > height ? under + (availH - height) / 2 : under;
+        if (params.width != side || params.height != height || params.leftMargin != left || params.topMargin != top) {
+            params.width = side;
             params.height = height;
+            params.leftMargin = left;
             params.topMargin = top;
             mArt.setLayoutParams(params);
         }
@@ -1429,30 +1689,27 @@ public final class MeeTunePlayerSkin {
         Insets bars = bars();
         int half = width / 2;
         if (turned) {
-            int gone = land ? View.GONE : View.VISIBLE;
-            ((View) mRoot.findViewById(R.id.meetune_player_mode).getParent().getParent()).setVisibility(gone);
             showExtras();
             mRoot.findViewById(R.id.meetune_player_format_space).setVisibility(land || mMode != NORMAL ? View.GONE : View.INVISIBLE);
-            // smaller transport, so the column fits the short side
-            sizeView(mRoot.findViewById(R.id.meetune_player_previous), Math.round((land ? 64 : 96) * dp));
-            sizeView(mRoot.findViewById(R.id.meetune_player_next), Math.round((land ? 64 : 96) * dp));
-            sizeView(mPlay, Math.round((land ? 84 : 124) * dp));
-            for (int i = 0; i < ((ViewGroup) mButtonRow).getChildCount(); i++) { // the glass buttons a little smaller
-                sizeView(((ViewGroup) ((ViewGroup) mButtonRow).getChildAt(i)).getChildAt(0), Math.round((land ? 40 : 48) * dp));
-            }
-            // under the volume, spread across the right half; a little closer to it so a phone's short side holds it all
-            ((ViewGroup.MarginLayoutParams) mButtonRow.getLayoutParams()).topMargin = Math.round((land ? 10 : 16) * dp);
-            mButtonRow.requestLayout();
-            ((FadeImage) mArt).setFeather(!land);
-            ((FadeImage) mArt).setFade(land ? 0f : 1f);
-            mArtRest = land ? 20 * dp : 0f;
+            sizeView(mRoot.findViewById(R.id.meetune_player_previous), Math.round((land ? 50 : 60) * dp));
+            sizeView(mRoot.findViewById(R.id.meetune_player_next), Math.round((land ? 50 : 60) * dp));
+            ViewGroup.LayoutParams playLp = mPlayPill.getLayoutParams();
+            playLp.width = Math.round((land ? 148 : 168) * dp);
+            playLp.height = Math.round((land ? 50 : 60) * dp);
+            mPlayPill.setLayoutParams(playLp);
+            ViewGroup.MarginLayoutParams barLp = (ViewGroup.MarginLayoutParams) mButtonRow.getLayoutParams();
+            barLp.height = Math.round(46 * dp);
+            barLp.topMargin = Math.round((land ? 4 : 8) * dp);
+            mButtonRow.setLayoutParams(barLp);
+            ((FadeImage) mArt).setFeather(false);
+            ((FadeImage) mArt).setFade(0f);
+            mArtRest = 16 * dp;
             mArt.invalidateOutline();
+            if (mNowHeader != null) {
+                mNowHeader.setVisibility(land || mMode != NORMAL || mVideoSong ? View.GONE : View.VISIBLE);
+            }
             if (!land) {
                 mRoot.findViewById(R.id.meetune_player_handle).setTranslationX(0f);
-                ViewGroup.MarginLayoutParams art = (ViewGroup.MarginLayoutParams) mArt.getLayoutParams();
-                art.width = ViewGroup.LayoutParams.MATCH_PARENT;
-                art.leftMargin = 0;
-                mArt.setLayoutParams(art);
             }
         }
         android.widget.FrameLayout.LayoutParams column = (android.widget.FrameLayout.LayoutParams) mControlsColumn.getLayoutParams();
@@ -1517,19 +1774,8 @@ public final class MeeTunePlayerSkin {
      * white text stays clear, easing over from the last song's like the bars.
      */
     private void tintInfoPill(int accent) {
-        com.newtube.mobile.ui.common.GlassView pill = mRoot.findViewById(R.id.meetune_player_info);
-        int to = accent == 0xFFF2F2F2 ? 0x17FFFFFF : (accent & 0x00FFFFFF) | 0x26000000; // faint: the pill stays in the background
-        float dp = mRoot.getResources().getDisplayMetrics().density;
-        android.graphics.drawable.GradientDrawable badge = new android.graphics.drawable.GradientDrawable();
-        badge.setCornerRadius(8 * dp);
-        badge.setColor((accent & 0x00FFFFFF) | 0x2E000000);
-        badge.setStroke(Math.max(1, Math.round(0.75f * dp)), (accent & 0x00FFFFFF) | 0x80000000);
-        mFormat.setBackground(badge);
-        int from = pill.getTint();
-        if (from == to) return;
-        android.animation.ValueAnimator shift = android.animation.ValueAnimator.ofArgb(from, to).setDuration(600);
-        shift.addUpdateListener(a -> pill.setTint((int) a.getAnimatedValue()));
-        shift.start();
+        mFormat.setBackground(null);
+        mFormat.setTextColor(0xFFFFFFFF);
     }
 
     /**
@@ -1537,7 +1783,7 @@ public final class MeeTunePlayerSkin {
      * light glass (#323): the scrim darkens it until the backdrop is no brighter than about 45%.
      */
     /** The scrim's resting alpha for this cover: the minimize flight hands back this, not 1 (a black player). */
-    private float mDim = 0.25f;
+    private float mDim = 0.34f;
 
     /** Ambient blur on or off (the menu's switch): off, the player's plain background shows. */
     public void applyAmbient() {
@@ -1560,8 +1806,8 @@ public final class MeeTunePlayerSkin {
         }
         small.recycle();
         float lum = sum / 256f;
-        float dim = lum > 0.6f ? Math.min(0.6f, 1f - 0.45f / lum) : 0.25f;
-        mDim = Math.max(0.25f, dim);
+        float dim = lum > 0.55f ? Math.min(0.64f, 1f - 0.42f / lum) : 0.34f;
+        mDim = Math.max(0.34f, dim);
         mRoot.findViewById(R.id.meetune_player_scrim).animate().alpha(mDim).setDuration(700).start();
     }
 
@@ -1649,6 +1895,9 @@ public final class MeeTunePlayerSkin {
         }
         if (video.videoId != null && !video.videoId.equals(mVideoId)) {
             mVideoId = video.videoId;
+            mSeeking = false;
+            mSeek.setProgress(0);
+            showTimes(0L, Math.max(0L, video.getDurationMs()));
             mNextArtFetched = false;
             images().load(MeeTune.art(video)).into((ImageView) mRoot.findViewById(R.id.meetune_player_head_art));
             fetchLyrics(video);
@@ -2209,11 +2458,23 @@ public final class MeeTunePlayerSkin {
             mTitleRow.setVisibility(lyrics ? View.GONE : View.VISIBLE);
             mRoot.findViewById(R.id.meetune_player_format_space).setVisibility(lyrics || mLand ? View.GONE : View.INVISIBLE); // the title row's spacer
         }
-        int pad = mLyricsButton.getPaddingLeft(); // setBackground swaps in the drawable's padding: keep the icon's 12dp
-        mLyricsButton.setBackground(lyrics && !subpage
-                ? androidx.core.content.ContextCompat.getDrawable(mRoot.getContext(), R.drawable.meetune_lyrics_on)
-                : mLyricsButtonBg);
+        int pad = mLyricsButton.getPaddingLeft();
+        boolean lyricsActive = lyrics && !subpage;
+        mLyricsButton.setBackground(androidx.core.content.ContextCompat.getDrawable(
+                mRoot.getContext(), lyricsActive ? R.drawable.meetune_m3_tile_active : R.drawable.meetune_m3_tile));
+        mLyricsButton.setColorFilter(lyricsActive ? 0xFF151218 : 0xF2FFFFFF);
         mLyricsButton.setPadding(pad, pad, pad, pad);
+        if (mQueueButton instanceof android.widget.ImageView) {
+            int qPad = mQueueButton.getPaddingLeft();
+            mQueueButton.setBackground(queue
+                    ? androidx.core.content.ContextCompat.getDrawable(mRoot.getContext(), R.drawable.meetune_m3_tile_active)
+                    : mQueueButtonBg);
+            ((android.widget.ImageView) mQueueButton).setColorFilter(queue ? 0xFF151218 : 0xF2FFFFFF);
+            mQueueButton.setPadding(qPad, qPad, qPad, qPad);
+        }
+        if (mNowHeader != null) {
+            mNowHeader.setVisibility(lyrics || mLand || mVideoSong ? View.GONE : View.VISIBLE);
+        }
         if (subpage || wasSubpage || from == NORMAL) {
             mLyricsScroll.setVisibility(subpage ? View.GONE : View.VISIBLE);
             mQueuePage.setVisibility(queue ? View.VISIBLE : View.GONE);
@@ -2549,15 +2810,20 @@ public final class MeeTunePlayerSkin {
             return;
         }
         mRoot.findViewById(R.id.meetune_player_volume_row).setVisibility(mFocus || !volume ? View.GONE : View.VISIBLE);
-        mRoot.findViewById(R.id.meetune_player_info).setVisibility(mFocus || mLand || !format ? View.GONE : View.VISIBLE);
+        boolean showFormat = !mFocus && format;
+        mRoot.findViewById(R.id.meetune_player_info).setVisibility(showFormat ? View.VISIBLE : View.GONE);
         if (mAutoMixBar != null) {
-            String badge = mControls.autoMixBadge();
-            mAutoMixBar.setVisibility(!mFocus && badge != null && !badge.isEmpty() ? View.VISIBLE : View.GONE);
-            if (mAutoMixBadge != null && badge != null) {
-                mAutoMixBadge.setText(badge);
-            }
+            mAutoMixBar.setVisibility(View.GONE);
         }
-        mRoot.findViewById(R.id.meetune_player_focus).setVisibility(mLand || !(volume || format) ? View.GONE : View.VISIBLE);
+        View divider = mRoot.findViewById(R.id.meetune_player_automix_divider);
+        if (divider != null) {
+            divider.setVisibility(View.GONE);
+        }
+        View dock = mRoot.findViewById(R.id.meetune_player_studio_dock);
+        if (dock != null) {
+            dock.setVisibility(showFormat ? View.VISIBLE : View.GONE);
+        }
+        mRoot.findViewById(R.id.meetune_player_focus).setVisibility(!(volume || format) ? View.GONE : View.VISIBLE);
         setBare(!volume && !format && !mLand && mMode == NORMAL);
         commentsChanged();
     }
@@ -2574,12 +2840,20 @@ public final class MeeTunePlayerSkin {
         for (int i = 0; i < BUTTONS.length; i++) {
             boolean on = com.newtube.mobile.ui.meetune.MeeTune.playerButton(context,
                     com.newtube.mobile.ui.meetune.MeeTune.PLAYER_BUTTONS[i]);
-            ((View) mRoot.findViewById(BUTTONS[i]).getParent().getParent()).setVisibility(on ? View.VISIBLE : View.GONE);
+            ((View) mRoot.findViewById(BUTTONS[i]).getParent()).setVisibility(on ? View.VISIBLE : View.GONE);
+        }
+        View castBtn = mRoot.findViewById(R.id.meetune_player_cast);
+        View commentsCell = mRoot.findViewById(R.id.meetune_player_comments_cell);
+        if (castBtn != null && commentsCell != null) {
+            int pad = castBtn.getPaddingLeft();
+            castBtn.setBackgroundResource(commentsCell.getVisibility() == View.VISIBLE
+                    ? R.drawable.meetune_m3_tile : R.drawable.meetune_m3_tile_right);
+            castBtn.setPadding(pad, pad, pad, pad);
         }
         View comments = mRoot.findViewById(R.id.meetune_player_comments);
         boolean has = mControls.hasComments();
         comments.setEnabled(has);
-        ((View) comments.getParent()).animate().alpha(has ? 1f : 0.4f).setDuration(200).start();
+        comments.animate().alpha(has ? 1f : 0.35f).setDuration(200).start();
     }
 
     /** Both off for good: the page as in Focus, for good (its title where it always is, the sung line big). */
@@ -2597,9 +2871,11 @@ public final class MeeTunePlayerSkin {
         int height = ViewGroup.LayoutParams.WRAP_CONTENT;
         if (on) { // the column's height with the volume and the pill in it, so nothing above it moves
             View volume = mRoot.findViewById(R.id.meetune_player_volume_row);
+            View dock = mRoot.findViewById(R.id.meetune_player_studio_dock);
             View info = mRoot.findViewById(R.id.meetune_player_info);
             View arrow = mRoot.findViewById(R.id.meetune_player_focus); // gone too, but there in the full page
             volume.setVisibility(View.VISIBLE);
+            if (dock != null) dock.setVisibility(View.VISIBLE);
             info.setVisibility(View.VISIBLE);
             arrow.setVisibility(View.VISIBLE);
             mControlsColumn.measure(View.MeasureSpec.makeMeasureSpec(mControlsColumn.getWidth(), View.MeasureSpec.EXACTLY),
@@ -2607,6 +2883,7 @@ public final class MeeTunePlayerSkin {
             height = mControlsColumn.getMeasuredHeight();
             volume.setVisibility(View.GONE);
             info.setVisibility(View.GONE);
+            if (dock != null) dock.setVisibility(View.GONE);
             arrow.setVisibility(View.GONE);
         }
         lineLayout(on, height);
@@ -2763,6 +3040,26 @@ public final class MeeTunePlayerSkin {
      * icon sinks in, and on release the icon springs back past its size while the bubble swells
      * and melts away.
      */
+    /** Tactile spring compression for the solid Play circle while keeping its matte background intact. */
+    private static void studioPlayPress(View button) {
+        button.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    v.animate().scaleX(0.90f).scaleY(0.90f).setDuration(140)
+                            .setInterpolator(com.newtube.mobile.ui.common.Motion.STANDARD).start();
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(360)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(2.4f)).start();
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        });
+    }
+
     private static void glassPress(View button) {
         android.graphics.drawable.GradientDrawable bubble = new android.graphics.drawable.GradientDrawable();
         bubble.setShape(android.graphics.drawable.GradientDrawable.OVAL);
@@ -2804,15 +3101,22 @@ public final class MeeTunePlayerSkin {
     private static void showPlayMode(android.widget.ImageView button, int mode) {
         int icon = R.drawable.ic_meetune_autoplay;
         int label = R.string.meetune_mode_autoplay;
+        boolean highlighted = false;
         if (mode == com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerConstants.PLAYBACK_MODE_SHUFFLE) {
             icon = R.drawable.ic_meetune_shuffle;
             label = R.string.meetune_mode_shuffle;
+            highlighted = true;
         } else if (mode == com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerConstants.PLAYBACK_MODE_ONE) {
             icon = R.drawable.ic_meetune_repeat_one;
             label = R.string.meetune_mode_repeat_one;
+            highlighted = true;
         } else if (mode == com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerConstants.PLAYBACK_MODE_PAUSE) {
             label = R.string.meetune_mode_off;
         }
+        int pad = button.getPaddingLeft();
+        button.setBackgroundResource(highlighted ? R.drawable.meetune_m3_tile_active : R.drawable.meetune_m3_tile);
+        button.setPadding(pad, pad, pad, pad);
+        button.setColorFilter(highlighted ? 0xFF151218 : 0xF2FFFFFF);
         button.setImageResource(icon);
         button.setImageAlpha(label == R.string.meetune_mode_off ? 0x66 : 0xFF);
         button.setContentDescription(button.getContext().getString(label));
@@ -2874,10 +3178,10 @@ public final class MeeTunePlayerSkin {
         mArt.setTranslationX((to.left - mArtFrom.left) * f);
         mArt.setTranslationY((to.top - mArtFrom.top) * f);
         // Card corners at once (a quarter of the way), easing to the pill's 8dp as it lands.
-        float corner = clamped < 0.25f ? 20 * clamped / 0.25f : 20 - 12 * (clamped - 0.25f) / 0.75f;
+        float corner = 20 - 12 * clamped;
         mArtCorner = corner * density / scale;
         mArt.invalidateOutline();
-        ((FadeImage) mArt).setFade(1f - clamped); // its melting foot firms up into a tile
+        ((FadeImage) mArt).setFade(0f);
         if (mFrom != null) { // out of a card: the cover grows from it, the name fades in with the page
             mArt.setAlpha(1f);
             text.setAlpha(Math.max(0f, 1f - 2.5f * f));
@@ -2953,7 +3257,7 @@ public final class MeeTunePlayerSkin {
         mArt.setTranslationY(0f);
         mArtCorner = 0f;
         mArt.invalidateOutline();
-        ((FadeImage) mArt).setFade(mLand ? 0f : 1f);
+        ((FadeImage) mArt).setFade(0f);
         mArt.setAlpha(1f);
         View text = (View) mTitle.getParent();
         text.setAlpha(1f);
@@ -3095,6 +3399,7 @@ public final class MeeTunePlayerSkin {
         mTitle.setText(video.getTitle());
         mTitle.setSelected(true); // marquee
         mArtist.setText(video.getAuthor());
+        if (mNowArtist != null) mNowArtist.setText(video.getAuthor());
         ((TextView) mRoot.findViewById(R.id.meetune_player_head_title)).setText(video.getTitle());
         ((TextView) mRoot.findViewById(R.id.meetune_player_head_artist)).setText(video.getAuthor());
     }
@@ -3103,6 +3408,7 @@ public final class MeeTunePlayerSkin {
 
     void show() {
         if (isShown()) return;
+        com.newtube.mobile.ui.meetune.MeeTunePlaying.setPlayerOpen(true);
         mRoot.setTranslationY(0f);
         showExtras();
         mRoot.setVisibility(View.VISIBLE);
@@ -3114,6 +3420,7 @@ public final class MeeTunePlayerSkin {
     }
 
     void hide() {
+        com.newtube.mobile.ui.meetune.MeeTunePlaying.setPlayerOpen(false);
         if (mMode == GAMES) setMode(NORMAL);
         mRoot.removeCallbacks(mTick);
         com.newtube.mobile.ui.meetune.MeeTuneEq.setVisualizerVisible(false);
@@ -3202,19 +3509,26 @@ public final class MeeTunePlayerSkin {
             mElapsed.setText(R.string.mobile_player_live);
             mRemaining.setText("");
         } else if (!mSeeking) {
-            mSeek.setProgress(duration > 0 ? (int) (position * 1000 / duration) : 0);
-            showTimes(position, duration);
+            long clamped = duration > 0 ? Math.max(0L, Math.min(duration, position)) : 0L;
+            mSeek.setProgress(duration > 0 ? (int) Math.min(1000L, clamped * 1000L / duration) : 0);
+            showTimes(clamped, duration > 0 ? duration : Math.max(0L, mVideo != null ? mVideo.getDurationMs() : 0L));
         }
         boolean playing = mControls.playing();
         mPlay.setImageResource(playing ? R.drawable.ic_meetune_pause : R.drawable.ic_meetune_play);
+        if (mPlayLabel != null) {
+            mPlayLabel.setText(playing ? R.string.meetune_pause : R.string.meetune_play);
+        }
         if (mWasPlaying != null && mWasPlaying != playing) popTitle(playing);
         mWasPlaying = playing;
         if (mCanvasPlayer != null && mCanvasPlayer.getPlayWhenReady() != playing) {
             mCanvasPlayer.setPlayWhenReady(playing); // the moving cover rests while the song does
         }
-        int star = liked() ? R.drawable.ic_meetune_heart_filled : R.drawable.ic_meetune_heart;
+        boolean isLiked = liked();
+        int star = isLiked ? R.drawable.ic_meetune_heart_filled : R.drawable.ic_meetune_heart;
         mLike.setImageResource(star);
+        mLike.setColorFilter(isLiked ? 0xFFE12D53 : 0xFF151218);
         mHeadLike.setImageResource(star);
+        mHeadLike.setColorFilter(isLiked ? 0xFFFF5A79 : 0xFFFFFFFF);
         followLyrics(position);
         if (mAudio != null && !mVolume.isPressed()) { // the keys moved it, or the drag ended between steps
             int step = mAudio.getStreamVolume(AudioManager.STREAM_MUSIC);
@@ -3237,18 +3551,22 @@ public final class MeeTunePlayerSkin {
                     String rateStr = (khz == Math.round(khz)
                             ? String.valueOf(Math.round(khz))
                             : String.format(Locale.US, "%.1f", khz)) + " kHz";
-                    sub.setText(snap.deckBits + "-bit  \u00b7  " + rateStr + "  \u00b7  AAudio Float");
+                    sub.setText(snap.deckBits + "-bit · " + rateStr);
                     blurPill(false);
                 }
             }
         }
         if (mAutoMixBar != null) {
-            String badge = mControls.autoMixBadge();
-            boolean showMix = !mFocus && badge != null && !badge.isEmpty();
-            mAutoMixBar.setVisibility(showMix ? View.VISIBLE : View.GONE);
-            if (showMix && mAutoMixBadge != null) {
-                mAutoMixBadge.setText(badge);
-            }
+            mAutoMixBar.setVisibility(View.GONE);
+        }
+        View divider = mRoot.findViewById(R.id.meetune_player_automix_divider);
+        if (divider != null) {
+            divider.setVisibility(View.GONE);
+        }
+        View dock = mRoot.findViewById(R.id.meetune_player_studio_dock);
+        if (dock != null) {
+            boolean showFormat = !mFocus && com.newtube.mobile.ui.meetune.MeeTune.playerFormat(mRoot.getContext());
+            dock.setVisibility(showFormat ? View.VISIBLE : View.GONE);
         }
         ((EqBars) mRoot.findViewById(R.id.meetune_player_eq)).setPlaying(playing);
         if (mMode == QUEUE) {
@@ -3550,20 +3868,23 @@ public final class MeeTunePlayerSkin {
      * on the GPU) and MeeTube's progress glow at its head. Settings > Customization > Progress glow
      * turns both off, as it does every other bar's.
      */
+    /** Material 3 Expressive seek bar: thick rounded track, right end-dot, and vertical pill thumb. */
     public static final class GlowSeek extends SeekBar {
-        private final GlowProgressBar.Head mHead = new GlowProgressBar.Head();
-        private final Paint mHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint mFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mThumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float mDensity;
+        private final boolean mIsScrubber;
         public GlowSeek(Context context, AttributeSet attrs) {
             super(context, attrs);
             mDensity = getResources().getDisplayMetrics().density;
-            mFill.setColor(0xF2FFFFFF);
-            mHalo.setColor(0x73FFFFFF);
-            mHalo.setMaskFilter(new BlurMaskFilter(7 * mDensity, BlurMaskFilter.Blur.NORMAL));
+            mIsScrubber = getId() == R.id.meetune_player_seek;
+            mTrackPaint.setColor(0x38FFFFFF);
+            mFill.setColor(0xFFF7F1F5);
+            mThumbPaint.setColor(0xFFFFFFFF);
         }
 
-        /** 0 at rest, 1 held: the played part swells and its glow grows under the finger, springing in. */
+        /** 0 at rest, 1 held: expands thumb smoothly while scrubbing. */
         private float mPop;
         @Nullable private android.animation.ValueAnimator mPopAnim;
 
@@ -3571,10 +3892,10 @@ public final class MeeTunePlayerSkin {
         public boolean onTouchEvent(android.view.MotionEvent event) {
             int action = event.getActionMasked();
             if (action == android.view.MotionEvent.ACTION_DOWN) {
-                pop(1f, 420, new android.view.animation.OvershootInterpolator(3f));
+                pop(1f, 220, new android.view.animation.OvershootInterpolator(1.8f));
                 performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
-                pop(0f, 320, com.newtube.mobile.ui.common.Motion.STANDARD);
+                pop(0f, 220, com.newtube.mobile.ui.common.Motion.STANDARD);
             }
             return super.onTouchEvent(event);
         }
@@ -3592,34 +3913,43 @@ public final class MeeTunePlayerSkin {
 
         @Override
         protected synchronized void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
             int range = getMax();
             int progress = getProgress();
-            float half = 4 * mDensity * (1f + 0.6f * mPop); // the 8dp line (meetune_seek), fatter while held
-            if (range > 0 && progress > 0 && GlowProgressBar.enabled(getContext())) {
-                int left = getPaddingLeft();
-                float x = left + (getWidth() - left - getPaddingRight()) * (float) progress / range;
-                float cy = getHeight() / 2f;
-                if (Build.VERSION.SDK_INT >= 28) {
-                    canvas.drawRoundRect(left, cy - half, x, cy + half, half, half, mHalo);
+            int left = getPaddingLeft();
+            int right = getWidth() - getPaddingRight();
+            float cy = getHeight() / 2f;
+            float frac = range > 0 ? Math.max(0f, Math.min(1f, (float) progress / range)) : 0f;
+            float x = left + (right - left) * frac;
+            if (mIsScrubber) {
+                float trackHalf = 3.5f * mDensity; // bold 7dp M3 Expressive track
+                canvas.drawRoundRect(left, cy - trackHalf, right, cy + trackHalf, trackHalf, trackHalf, mTrackPaint);
+                // Subtle end-stop dot on the right edge matching M3 Expressive sliders
+                canvas.drawCircle(right - trackHalf, cy, 1.5f * mDensity, mFill);
+                float thumbW = (3.5f + 1.5f * mPop) * mDensity;
+                float thumbHalfH = (13f + 3f * mPop) * mDensity;
+                float gap = 3.5f * mDensity;
+                float clampedX = Math.max(left + thumbW / 2f, Math.min(right - thumbW / 2f, x));
+                float fillRight = clampedX - thumbW / 2f - gap;
+                if (fillRight > left + trackHalf) {
+                    canvas.drawRoundRect(left, cy - trackHalf, fillRight, cy + trackHalf, trackHalf, trackHalf, mFill);
                 }
-                if (progress < range) {
-                    mHead.draw(getContext(), canvas, x, cy, 20 * mDensity * (1f + 0.5f * mPop), 0xFFFFFFFF);
-                }
+                canvas.drawRoundRect(clampedX - thumbW / 2f, cy - thumbHalfH,
+                        clampedX + thumbW / 2f, cy + thumbHalfH, thumbW / 2f, thumbW / 2f, mThumbPaint);
+                return;
             }
-            super.onDraw(canvas);
+            float half = 1.75f * mDensity * (1f + 0.75f * mPop);
             if (range > 0 && progress > 0) {
-                // The played part as a pill, round from the first second (meetune_seek leaves it clear).
-                int left = getPaddingLeft();
-                float x = left + (getWidth() - left - getPaddingRight()) * (float) progress / range;
-                float cy = getHeight() / 2f;
                 canvas.drawRoundRect(left, cy - half, Math.max(x, left + 2 * half), cy + half, half, half, mFill);
+                if (mPop > 0.05f && progress < range) {
+                    canvas.drawCircle(x, cy, 5.5f * mDensity * mPop, mThumbPaint);
+                }
             }
         }
     }
 
-    /** Back, play and next: a bare icon with the bar's head glow behind it, soft white (off with the bar's glow). */
+    /** Clean bold transport skip buttons without blurry white halo smudge. */
     public static final class GlowIcon extends ImageView {
-        private final GlowProgressBar.Head mHead = new GlowProgressBar.Head();
 
         public GlowIcon(Context context, AttributeSet attrs) {
             super(context, attrs);
@@ -3627,12 +3957,6 @@ public final class MeeTunePlayerSkin {
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float cx = getWidth() / 2f;
-            float cy = getHeight() / 2f;
-            int save = canvas.save();
-            canvas.scale(1f, 1f / 0.6f, cx, cy); // the head's glow is flattened for a line: round again
-            mHead.draw(getContext(), canvas, cx, cy, Math.min(cx, cy), 0x66FFFFFF);
-            canvas.restoreToCount(save);
             if (mDash <= 0f || mDash >= 1f) {
                 super.onDraw(canvas);
                 return;

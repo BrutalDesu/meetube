@@ -400,13 +400,20 @@ public final class MeeTune {
         });
     }
 
-    /** YouTube Music's Home, then a "Find Your Mood" row from its moods page, both asked at once. */
+    /** Personalized Home: YouTube Music's dial + taste-driven "Picked for you" + "Because you played", then catalog. */
     private static List<MusicApi.Shelf> home(Context context, MusicApi.HomePage[] first) throws Exception {
         java.util.concurrent.Future<List<MusicApi.Shelf>> moods =
                 WORKER.submit(() -> MusicApi.browse(context, "FEmusic_moods_and_genres", null));
-        List<java.util.concurrent.Future<MusicApi.Shelf>> because = becauseYouPlayed(context);
+        List<MusicApi.Shelf> personalShelves = new ArrayList<>();
+        java.util.concurrent.Future<List<MusicApi.Shelf>> tasteFuture =
+                WORKER.submit(() -> buildPersonalizedShelves(context));
         first[0] = MusicApi.home(context, null, null);
-        List<MusicApi.Shelf> shelves = first[0].shelves;
+        List<MusicApi.Shelf> shelves = new ArrayList<>(first[0].shelves);
+        try {
+            personalShelves.addAll(tasteFuture.get(9, java.util.concurrent.TimeUnit.SECONDS));
+        } catch (Exception ignored) {
+            // Home still renders cleanly from YouTube Music shelves if seed radios time out.
+        }
         try {
             for (MusicApi.Shelf shelf : moods.get(8, java.util.concurrent.TimeUnit.SECONDS)) {
                 if (shelf.allMoods()) {
@@ -421,46 +428,86 @@ public final class MeeTune {
             // Home stands without its moods row.
         }
         shuffle(shelves);
-        // Under YouTube Music's own rows, over Find Your Mood.
-        int at = !shelves.isEmpty() && shelves.get(shelves.size() - 1).allMoods() ? shelves.size() - 1 : shelves.size();
-        for (java.util.concurrent.Future<MusicApi.Shelf> row : because) {
-            try {
-                MusicApi.Shelf shelf = row.get(8, java.util.concurrent.TimeUnit.SECONDS);
-                if (shelf != null) shelves.add(at++, shelf);
-            } catch (Exception ignored) {
-                // Home stands without that row.
-            }
+        dedupeCatalogAgainst(shelves, personalShelves);
+        if (!personalShelves.isEmpty()) {
+            // Keep YouTube Music's Listen again speed-dial at index 0 when present, and pin personal mixes right after it.
+            int insertAt = !shelves.isEmpty() && shelves.get(0).dial ? 1 : 0;
+            shelves.addAll(insertAt, personalShelves);
         }
         return shelves;
     }
 
-    /**
-     * Issue #372: rows from MeeTune's own History, no account needed: the radio of the last few songs
-     * played (one per artist), the songs already in History left out. Asked at once, read after Home.
-     */
-    private static List<java.util.concurrent.Future<MusicApi.Shelf>> becauseYouPlayed(Context context) {
-        List<java.util.concurrent.Future<MusicApi.Shelf>> rows = new ArrayList<>();
+    private static List<MusicApi.Shelf> buildPersonalizedShelves(Context context) {
+        List<MusicApi.Shelf> out = new ArrayList<>();
+        loadAvoid(context);
         List<MusicApi.Shelf> history = history(context);
-        if (history.isEmpty()) return rows;
-        List<MusicApi.Item> played = history.get(0).items;
-        java.util.Set<String> heard = new java.util.HashSet<>();
-        for (MusicApi.Item item : played) heard.add(item.videoId);
-        java.util.Set<String> artists = new java.util.HashSet<>();
-        for (int i = 0; i < played.size() && i < 20 && rows.size() < 3; i++) {
-            MusicApi.Item seed = played.get(i);
-            if (seed.title == null || MeeTuneLocal.is(seed.videoId)) continue;
-            if (!artists.add(seed.artist != null ? seed.artist.toLowerCase(java.util.Locale.ROOT) : seed.videoId)) continue;
-            rows.add(WORKER.submit(() -> {
+        List<MusicApi.Item> played = history.isEmpty() ? java.util.Collections.emptyList() : history.get(0).items;
+        java.util.Set<String> exclude = new java.util.HashSet<>(AVOID);
+        for (int i = 0; i < played.size() && i < 30; i++) {
+            if (played.get(i).videoId != null) exclude.add(played.get(i).videoId);
+        }
+        List<MusicApi.Item> seeds = MusicRecommender.selectSeeds(context, played, SKIPS, 3);
+        if (seeds.isEmpty()) return out;
+
+        List<java.util.concurrent.Future<List<MusicApi.Item>>> radioFutures = new ArrayList<>(seeds.size());
+        for (MusicApi.Item seed : seeds) {
+            radioFutures.add(WORKER.submit(() -> MusicApi.radio(context, seed.videoId, "RDAMVM" + seed.videoId)));
+        }
+        List<List<MusicApi.Item>> pools = new ArrayList<>(seeds.size());
+        for (java.util.concurrent.Future<List<MusicApi.Item>> f : radioFutures) {
+            try {
+                pools.add(f.get(8, java.util.concurrent.TimeUnit.SECONDS));
+            } catch (Exception e) {
+                pools.add(java.util.Collections.emptyList());
+            }
+        }
+
+        List<MusicApi.Item> picked = MusicRecommender.buildPickedForYou(pools, exclude, 16);
+        if (picked.size() >= 4) {
+            MusicApi.Shelf mix = new MusicApi.Shelf();
+            mix.strapline = context.getString(R.string.meetune_picked_strapline);
+            mix.title = context.getString(R.string.meetune_picked_for_you);
+            mix.items.addAll(picked);
+            out.add(mix);
+            for (MusicApi.Item item : picked) exclude.add(item.videoId);
+        }
+
+        int addedBecause = 0;
+        for (int i = 0; i < seeds.size() && addedBecause < 2; i++) {
+            MusicApi.Item seed = seeds.get(i);
+            List<MusicApi.Item> divers = MusicRecommender.diversifyAndDedupe(
+                    pools.get(i), seed.title, seed.artist != null ? seed.artist : seed.subtitle, exclude, 12);
+            if (divers.size() >= 4) {
                 MusicApi.Shelf shelf = new MusicApi.Shelf();
                 shelf.strapline = context.getString(R.string.meetune_because_played);
                 shelf.title = songName(seed.title);
-                for (MusicApi.Item item : MusicApi.radio(context, seed.videoId, "RDAMVM" + seed.videoId)) {
-                    if (!heard.contains(item.videoId) && shelf.items.size() < 12) shelf.items.add(item);
-                }
-                return shelf.items.size() >= 4 ? shelf : null;
-            }));
+                shelf.items.addAll(divers);
+                out.add(shelf);
+                for (MusicApi.Item item : divers) exclude.add(item.videoId);
+                addedBecause++;
+            }
         }
-        return rows;
+        return out;
+    }
+
+    private static void dedupeCatalogAgainst(List<MusicApi.Shelf> catalog, List<MusicApi.Shelf> personal) {
+        if (personal.isEmpty()) return;
+        java.util.Set<String> personalIds = new java.util.HashSet<>();
+        for (MusicApi.Shelf s : personal) {
+            for (MusicApi.Item item : s.items) {
+                if (item.videoId != null) personalIds.add(item.videoId);
+            }
+        }
+        for (java.util.Iterator<MusicApi.Shelf> it = catalog.iterator(); it.hasNext(); ) {
+            MusicApi.Shelf shelf = it.next();
+            if (shelf.dial || shelf.allMoods() || shelf.items == null) continue;
+            for (java.util.Iterator<MusicApi.Item> itemIt = shelf.items.iterator(); itemIt.hasNext(); ) {
+                MusicApi.Item item = itemIt.next();
+                if (item.videoId != null && personalIds.contains(item.videoId) && shelf.items.size() > 4) {
+                    itemIt.remove();
+                }
+            }
+        }
     }
 
     /** "The Weeknd - Blinding Lights (Official Video)" -> "Blinding Lights": a row title that fits. */
@@ -786,13 +833,15 @@ public final class MeeTune {
      * account played, so without this a fresh launch replays yesterday's songs first.
      */
     private static final java.util.Set<String> AVOID = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    // Explicit early skips (< 30 s) kept separate from AVOID (which also holds recent history) so seed selection can still anchor on recent history.
+    private static final java.util.Set<String> SKIPS = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     private static boolean sAvoidLoaded;
     private static final int AVOID_HISTORY = 30;
     private static final int SKIPS_MAX = 100;
     @Nullable private static String sPlayingId;
     private static long sPlayingSince;
 
-    private static void loadAvoid(Context context) {
+    private static synchronized void loadAvoid(Context context) {
         if (sAvoidLoaded) return;
         sAvoidLoaded = true;
         try {
@@ -802,20 +851,38 @@ public final class MeeTune {
                 if (o != null) AVOID.add(o.optString("v"));
             }
             org.json.JSONArray skips = new org.json.JSONArray(prefs(context).getString("skips", "[]"));
-            for (int i = 0; i < skips.length(); i++) AVOID.add(skips.optString(i));
+            for (int i = 0; i < skips.length(); i++) {
+                String skipId = skips.optString(i);
+                if (!skipId.isEmpty()) {
+                    SKIPS.add(skipId);
+                    AVOID.add(skipId);
+                }
+            }
         } catch (org.json.JSONException ignored) {
         }
     }
 
-    /** {@code id} starts playing: the song before it, left within 30 s, counts as skipped. */
-    private static void noteSkip(Context context, String id) {
+    /** {@code id} starts playing: log taste completion/start and skip penalty if left within 30 s. */
+    private static void noteSkip(Context context, String id, @Nullable String title,
+                                 @Nullable String artist, @Nullable String art) {
         if (id.equals(sPlayingId)) return;
         String before = sPlayingId;
         long heard = android.os.SystemClock.elapsedRealtime() - sPlayingSince;
         sPlayingId = id;
         sPlayingSince = android.os.SystemClock.elapsedRealtime();
-        if (before == null || heard >= 30_000 || MeeTuneLocal.is(before)
+        MusicRecommender.recordStart(context, id, title, artist, art);
+        if (before == null || MeeTuneLocal.is(before)
                 || com.newtube.mobile.addons.AddonModels.isAddonUri(before)) return;
+        MusicApi.Item prevItem = ITEMS.get(before);
+        String prevTitle = prevItem != null ? prevItem.title : null;
+        String prevArtist = prevItem != null ? (prevItem.artist != null ? prevItem.artist : prevItem.subtitle) : null;
+        if (heard >= MusicRecommender.COMPLETED_MS) {
+            MusicRecommender.recordCompletion(context, before, prevTitle, prevArtist, heard);
+            return;
+        }
+        if (heard >= MusicRecommender.SKIPPED_MS) return;
+        MusicRecommender.recordSkip(context, before, prevArtist);
+        SKIPS.add(before);
         AVOID.add(before);
         try {
             org.json.JSONArray old = new org.json.JSONArray(prefs(context).getString("skips", "[]"));
@@ -829,9 +896,8 @@ public final class MeeTune {
     }
 
     /**
-     * The YouTube Music radio's songs after {@code current} (its Up next, and what plays next), the
-     * video twin of a song left out; empty for a MeeTube video or before the radio is in. Songs
-     * played lately or skipped are left out, unless that leaves nothing.
+     * The YouTube Music radio's songs after {@code current} (its Up next, and what plays next), with
+     * normalized-title dedupe and consecutive-artist spacing.
      */
     public static List<Video> upNext(@Nullable Video current) {
         List<Video> out = upNext(current, true);
@@ -839,19 +905,23 @@ public final class MeeTune {
     }
 
     private static List<Video> upNext(@Nullable Video current, boolean avoid) {
-        List<Video> out = new java.util.ArrayList<>();
-        if (!isMusic(current)) return out;
+        if (!isMusic(current)) return java.util.Collections.emptyList();
         int at = sBatch.indexOf(current.videoId);
-        if (at < 0) return out;
+        if (at < 0) return java.util.Collections.emptyList();
         MusicApi.Item playing = ITEMS.get(current.videoId);
-        String last = playing != null ? playing.title : current.title;
+        String anchorTitle = playing != null ? playing.title : current.title;
+        String anchorArtist = playing != null ? (playing.artist != null ? playing.artist : playing.subtitle) : current.author;
+        List<MusicApi.Item> pool = new ArrayList<>();
         for (int i = at + 1; i < sBatch.size(); i++) {
             MusicApi.Item item = ITEMS.get(sBatch.get(i));
-            if (item == null || item.videoId == null || (last != null && last.equals(item.title))
+            if (item == null || item.videoId == null
                     || wasPlayed(item.videoId) || (avoid && AVOID.contains(item.videoId))) continue;
-            last = item.title;
-            out.add(video(item));
+            pool.add(item);
         }
+        List<MusicApi.Item> diversified = MusicRecommender.diversifyAndDedupe(
+                pool, anchorTitle, anchorArtist, null, pool.size());
+        List<Video> out = new java.util.ArrayList<>(diversified.size());
+        for (MusicApi.Item item : diversified) out.add(video(item));
         return out;
     }
 
@@ -894,10 +964,10 @@ public final class MeeTune {
         sApp = activity.getApplicationContext();
         String id = video.videoId;
         loadAvoid(activity);
-        noteSkip(activity, id);
+        MusicApi.Item known = ITEMS.get(id);
+        noteSkip(activity, id, video.title, video.author, art(video));
         played(id);
         if (MeeTuneLocal.is(id) || com.newtube.mobile.addons.AddonModels.isAddonUri(id)) return; // no YouTube Music radio on local/addon songs
-        MusicApi.Item known = ITEMS.get(id);
         boolean knowsSong = known != null && known.albumId != null && known.artistId != null;
         // A new queue only when this one runs out: another fetched mid-queue (for a song's album) is
         // that song's own radio, which leads back to the song before it.
@@ -909,10 +979,17 @@ public final class MeeTune {
         run(activity, () -> MusicApi.radio(activity, id, playlistId), (queue, error) -> {
             if (queue == null || queue.isEmpty()) return;
             MusicApi.Item found = null;
-            if (refill) sBatch.clear();
+            if (refill) {
+                sBatch.clear();
+                sBatch.add(id);
+                List<MusicApi.Item> ordered = MusicRecommender.diversifyAndDedupe(
+                        queue, video.title, video.author, null, queue.size());
+                for (MusicApi.Item song : ordered) {
+                    if (!id.equals(song.videoId)) sBatch.add(song.videoId);
+                }
+            }
             for (MusicApi.Item song : queue) {
                 RADIO.add(song.videoId);
-                if (refill) sBatch.add(song.videoId);
                 if (song.videoId.equals(id)) {
                     if (found == null) found = song;
                     continue;
@@ -1193,6 +1270,12 @@ public final class MeeTune {
         }
         boolean like = !LIKED.contains(videoId);
         if (like) LIKED.add(videoId); else LIKED.remove(videoId);
+        MusicApi.Item likedItem = ITEMS.get(videoId);
+        MusicRecommender.recordLike(a, videoId,
+                likedItem != null ? likedItem.title : null,
+                likedItem != null ? (likedItem.artist != null ? likedItem.artist : likedItem.subtitle) : null,
+                likedItem != null ? likedItem.art : ART.get(videoId),
+                like);
         changed.run();
         run(a, () -> MusicApi.rate(a, videoId, like ? "like" : "removelike"), (ok, error) -> {
             if (ok == null) { // back as it was
@@ -1625,6 +1708,7 @@ public final class MeeTune {
         prefs(context).edit().putInt("bs2b_mode", m).apply();
         com.newtube.mobile.dsp.RustAudioEngine.get().setBs2bMode(
                 MeeTuneBitPerfect.isBitPerfectBypassActive() ? 0 : m);
+        com.newtube.mobile.dsp.RustMasterProcessor.notifyChanged();
         com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
     }
 
@@ -1636,6 +1720,7 @@ public final class MeeTune {
         prefs(context).edit().putBoolean("lufs_norm_enabled", enabled).apply();
         com.newtube.mobile.dsp.RustAudioEngine.get().setLufsConfig(
                 enabled && !MeeTuneBitPerfect.isBitPerfectBypassActive(), lufsTarget(context));
+        com.newtube.mobile.dsp.RustMasterProcessor.notifyChanged();
         com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
     }
 
@@ -1649,6 +1734,7 @@ public final class MeeTune {
         prefs(context).edit().putFloat("lufs_norm_target", clamped).apply();
         com.newtube.mobile.dsp.RustAudioEngine.get().setLufsConfig(
                 lufsEnabled(context) && !MeeTuneBitPerfect.isBitPerfectBypassActive(), clamped);
+        com.newtube.mobile.dsp.RustMasterProcessor.notifyChanged();
         com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
     }
 
@@ -1660,6 +1746,7 @@ public final class MeeTune {
         prefs(context).edit().putBoolean("ir_enabled", enabled).apply();
         com.newtube.mobile.dsp.RustAudioEngine.get().setIrParams(
                 enabled && !MeeTuneBitPerfect.isBitPerfectBypassActive(), irWetMix(context));
+        com.newtube.mobile.dsp.RustMasterProcessor.notifyChanged();
         com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
     }
 
@@ -1672,6 +1759,7 @@ public final class MeeTune {
         prefs(context).edit().putFloat("ir_wet_mix", clamped).apply();
         com.newtube.mobile.dsp.RustAudioEngine.get().setIrParams(
                 irEnabled(context) && !MeeTuneBitPerfect.isBitPerfectBypassActive(), clamped);
+        com.newtube.mobile.dsp.RustMasterProcessor.notifyChanged();
         com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
     }
 
@@ -1737,6 +1825,7 @@ public final class MeeTune {
                     .apply();
             com.newtube.mobile.dsp.RustAudioEngine.get().setIrParams(
                     !MeeTuneBitPerfect.isBitPerfectBypassActive(), irWetMix(context));
+            com.newtube.mobile.dsp.RustMasterProcessor.notifyIrChanged();
             com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
             return true;
         } catch (Throwable ignored) {
@@ -1750,6 +1839,7 @@ public final class MeeTune {
         java.io.File dst = new java.io.File(context.getFilesDir(), "convolver/active_ir.wav");
         if (dst.exists()) dst.delete();
         com.newtube.mobile.dsp.RustAudioEngine.get().clearIr();
+        com.newtube.mobile.dsp.RustMasterProcessor.notifyIrChanged();
         com.newtube.mobile.dsp.DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
     }
 

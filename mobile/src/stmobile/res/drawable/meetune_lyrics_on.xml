@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- MEETUNE: the music player's Lyrics button while the lyrics show. -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="#59FFFFFF" />
+<!-- Sleek rounded capsule highlight on the Lyrics action button when lyrics are shown. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="10dp" />
+    <solid android:color="#28FFFFFF" />
 </shape>

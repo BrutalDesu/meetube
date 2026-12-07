@@ -84,6 +84,7 @@ public class TuneDacMixAndDspTest {
         DeviceAudioProfileManager.setEnabled(context, true);
         assertTrue(DeviceAudioProfileManager.isEnabled(context));
         MeeTune.setBs2bMode(context, 1);
+        assertNotNull(com.newtube.mobile.dsp.RustMasterProcessor.processor(context));
         DeviceAudioProfileManager.saveActiveDeviceSnapshot(context);
         assertNotNull(DeviceAudioProfileManager.getActiveDeviceKey());
         assertNotNull(DeviceAudioProfileManager.getActiveDeviceLabel());

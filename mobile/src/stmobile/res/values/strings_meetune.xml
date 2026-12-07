@@ -20,6 +20,8 @@
     <string name="meetune_show_all">Show all</string>
     <string name="meetune_more">More</string>
     <string name="meetune_play">Play</string>
+    <string name="meetune_pause" translatable="false">Pause</string>
+    <string name="meetune_now_playing" translatable="false">Now Playing</string>
     <string name="meetune_play_pause">Play or pause</string>
     <string name="meetune_next">Next</string>
     <string name="meetune_lyrics_finding">Finding the lyrics</string>
@@ -266,8 +268,8 @@
     <string name="meetune_automix">MeeTuneMix</string>
     <string name="meetune_automix_summary">Crossfades like a DJ: the next song comes in on the beat, its tempo matched to the playing one, then eases back to its own. Uses the Crossfade length, or 8 s when that is Off</string>
     <string name="meetune_mix_mode">Mix mode</string>
-    <string name="meetune_mix_mode_dj">Smart DJ Mix</string>
-    <string name="meetune_mix_mode_dj_summary">Beatmatches next track within ±8% tempo, trims silence, and swaps 3-band bass on the bar boundary</string>
+    <string name="meetune_mix_mode_dj">Auto-Mix</string>
+    <string name="meetune_mix_mode_dj_summary">Beatmatches transitions within ±8% tempo, trims silence, and swaps 3-band EQ cleanly</string>
     <string name="meetune_mix_mode_smooth">Smooth Crossfade</string>
     <string name="meetune_mix_mode_smooth_summary">Equal-power overlap fade with dead-silence trimming</string>
     <string name="meetune_mix_mode_gapless">Gapless</string>
@@ -275,9 +277,9 @@
     <string name="meetune_mix_window">Mix window</string>
     <string name="meetune_mix_next_now">Mix Next</string>
     <string name="meetune_mix_next_summary">Pre-buffer and blend into the next song in queue right now</string>
-    <string name="meetune_dj_mix_badge_bpm">DJ Mix • %1$d BPM</string>
-    <string name="meetune_dj_mix_badge">DJ Mix</string>
-    <string name="meetune_dj_ready_badge">DJ Ready</string>
+    <string name="meetune_dj_mix_badge_bpm">Auto-Mix • %1$d BPM</string>
+    <string name="meetune_dj_mix_badge">Auto-Mix</string>
+    <string name="meetune_dj_ready_badge">Auto-Mix Ready</string>
     <string name="meetune_smooth_mix_badge">Smooth Mix</string>
     <string name="meetune_crossfade_note">The end of a song fades into the next one. Songs from Autoplay, a queue or Repeat; not when playback stops after the song</string>
     <string name="meetune_loudness">Loudness normalization</string>
