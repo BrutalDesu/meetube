@@ -1822,20 +1822,32 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
             Page here = current();
             List<MusicApi.Item> then = new java.util.ArrayList<>();
             String id = here.browseId;
-            if (id != null && (MeeTune.CACHED.equals(id) || MeeTune.DOWNLOADS.equals(id) || MeeTuneLocal.PAGE.equals(id)
-                    || MeeTuneLibrary.isPlaylist(id) || id.startsWith("VL") || id.startsWith("MPRE")) // albums, playlists (#394)
-                    && here.rows != null) { // the songs after it on the page play on
+            boolean orderedProvided = siblings != null && !siblings.isEmpty();
+            if (orderedProvided) {
+                // Adapter order is already Default / Title / Artist / Recently added / Reverse order,
+                // filtered and sorted as shown. Queue exactly the remaining visible songs in that order.
+                boolean after = false;
+                for (MusicApi.Item song : siblings) {
+                    if (song == item || (song.videoId != null && song.videoId.equals(item.videoId))) {
+                        after = true;
+                        continue;
+                    }
+                    if (after && song.playable()) then.add(song);
+                }
+            } else if (id != null && (MeeTune.CACHED.equals(id) || MeeTune.DOWNLOADS.equals(id) || MeeTuneLocal.PAGE.equals(id)
+                    || MeeTuneLibrary.isPlaylist(id) || id.startsWith("VL") || id.startsWith("MPRE") || id.startsWith("MPLAUC")
+                    || id.startsWith("UC")) && here.rows != null) { // albums, playlists, artist songs (#394)
                 boolean after = false;
                 for (MeeTuneAdapter.Row row : here.rows) {
                     if (row.shelf == null) continue;
                     for (MusicApi.Item song : row.shelf.items) {
                         if (after && song.playable()) then.add(song);
-                        if (song == item) after = true;
+                        if (song == item || (song.videoId != null && song.videoId.equals(item.videoId))) after = true;
                     }
                 }
             }
             // A downloaded song from anywhere else: the other downloads play on, and only they (#353).
-            if (then.isEmpty() && !MeeTune.DOWNLOADS.equals(id)) then = MeeTune.downloadsAfter(this, item.videoId);
+            if (!orderedProvided && then.isEmpty() && !MeeTune.DOWNLOADS.equals(id)) then = MeeTune.downloadsAfter(this, item.videoId);
             MeeTune.play(this, item, 0, then);
             return;
         }
@@ -1871,6 +1883,12 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
         if (first == null) return;
         Haptics.click(mList);
         MeeTune.play(this, first, 0, then); // the queue built before the open (see MeeTune.play)
+    }
+
+    @Override
+    public void startDj(List<MusicApi.Item> songs) {
+        MeeTune.setMixMode(this, MeeTune.MIX_MODE_SMART_DJ);
+        playAll(songs); // artist, playlist and other page lists start in their active order
     }
 
     @Override

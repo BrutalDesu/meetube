@@ -35,6 +35,9 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
 
         void playAll(List<MusicApi.Item> songs);
 
+        /** Start this list with DJ Auto-Mix enabled, in the currently shown order. */
+        void startDj(List<MusicApi.Item> songs);
+
         void songMenu(View anchor, MusicApi.Item item);
 
         /** The head's Add: save the page to the library, or take it out (the icon follows). */
@@ -517,13 +520,19 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         });
         view.findViewById(R.id.meetune_play).setOnClickListener(v -> {
             Motion.pop(v);
-            if (!row.siblings.isEmpty()) mHost.open(row.siblings.get(0), row.siblings);
+            if (!row.siblings.isEmpty()) mHost.playAll(row.siblings); // Play All in the visible order
         });
         view.findViewById(R.id.meetune_shuffle).setOnClickListener(v -> {
             Motion.pop(v);
             if (!row.siblings.isEmpty()) {
-                mHost.open(row.siblings.get((int) (Math.random() * row.siblings.size())), row.siblings);
+                List<MusicApi.Item> shuffled = new ArrayList<>(row.siblings);
+                java.util.Collections.shuffle(shuffled);
+                mHost.playAll(shuffled); // shuffle the whole visible list, not only its first song
             }
+        });
+        view.findViewById(R.id.meetune_dj).setOnClickListener(v -> {
+            Motion.pop(v);
+            if (!row.siblings.isEmpty()) mHost.startDj(row.siblings);
         });
         view.findViewById(R.id.meetune_page_more).setOnClickListener(v -> {
             Motion.pop(v);

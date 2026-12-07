@@ -30,6 +30,7 @@
     <string name="meetune_lyrics_none">No lyrics for this song</string>
     <string name="meetune_share">Share</string>
     <string name="meetune_shuffle">Shuffle</string>
+    <string name="meetune_start_dj_auto_mix">Start DJ Auto-Mix</string>
     <string name="meetune_widget_square">TuneDAC Music cover</string>
     <string name="meetune_widget_square_desc">The song\'s cover with its controls</string>
     <string name="meetune_widget_pill">TuneDAC Music pill</string>

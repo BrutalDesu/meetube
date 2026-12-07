@@ -136,6 +136,7 @@ final class MusicApi {
     }
 
     static List<Shelf> browse(Context context, String browseId, @Nullable String params) throws Exception {
+        browseId = normalizeBrowseId(browseId);
         JSONObject body = new JSONObject().put("browseId", browseId);
         if (params != null) body.put("params", params);
         String key = browseId + "|" + params + "|" + signedIn(context);
@@ -145,7 +146,9 @@ final class MusicApi {
             response = (JSONObject) kept[1];
         } else {
             response = post(context, "browse", body);
-            if (browseId.startsWith("VL")) restOfPlaylist(context, response);
+            if (browseId.startsWith("VL") || browseId.startsWith("MPLAUC") || browseId.startsWith("UC")) {
+                restOfPlaylist(context, response);
+            }
             if (keep(browseId)) PAGES.put(key, new Object[] {System.currentTimeMillis(), response});
         }
         List<Shelf> shelves = new ArrayList<>();
@@ -158,6 +161,11 @@ final class MusicApi {
             shelves.add(header);
         }
         walk(response.opt("contents"), shelves);
+        if (browseId.startsWith("UC")) {
+            Shelf pageHead = header(response);
+            String channelName = pageHead != null && !pageHead.items.isEmpty() ? pageHead.items.get(0).title : null;
+            addChannelFallback(shelves, response, browseId, channelName);
+        }
         if (kept == null && (browseId.startsWith("FEmusic_library") || browseId.startsWith("FEmusic_liked"))) {
             restOfLibrary(context, response, shelves);
         }
@@ -231,24 +239,65 @@ final class MusicApi {
     }
 
     /**
-     * A playlist comes 100 tracks at a time, the last row a continuation (issue #308): fetches the rest into the
-     * first page's shelf, so the list, its search and Play all see every track.
+     * Playlists, generated artist songs and regular channels page tracks at a time. Fetch every
+     * continuation into the first page's shelf, so lists, search, Play all and ordered queues see
+     * every track. A failed later page keeps the tracks already read rather than emptying Songs.
      */
-    private static void restOfPlaylist(Context context, JSONObject response) throws Exception {
-        JSONObject shelf = find(response.opt("contents"), "musicPlaylistShelfRenderer");
-        JSONArray tracks = shelf != null ? shelf.optJSONArray("contents") : null;
-        for (int page = 0; tracks != null && page < 50; page++) { // ponytail: 5000-track cap, page lazily if that bites
-            JSONObject last = tracks.length() > 0 ? tracks.optJSONObject(tracks.length() - 1) : null;
-            JSONObject command = obj(last, "continuationItemRenderer", "continuationEndpoint", "continuationCommand");
-            String token = command != null ? command.optString("token", null) : null;
-            if (token == null) return;
-            tracks.remove(tracks.length() - 1);
-            JSONObject more = find(post(context, "browse", new JSONObject().put("continuation", token))
-                    .opt("onResponseReceivedActions"), "appendContinuationItemsAction");
-            JSONArray items = more != null ? more.optJSONArray("continuationItems") : null;
-            for (int i = 0; items != null && i < items.length(); i++) tracks.put(items.opt(i));
-            if (items == null) return;
+    private static void restOfPlaylist(Context context, JSONObject response) {
+        JSONObject shelf = find(response.opt("contents"), "musicPlaylistShelfRenderer", "musicShelfRenderer");
+        if (shelf == null) return;
+        JSONArray tracks = shelf.optJSONArray("contents");
+        if (tracks == null) {
+            tracks = new JSONArray();
+            try {
+                shelf.put("contents", tracks);
+            } catch (org.json.JSONException ignored) {
+                return;
+            }
         }
+        String token = findContinuationToken(shelf, 0);
+        try {
+            drainContinuationPages(tracks, token, 50, next ->
+                    post(context, "browse", new JSONObject().put("continuation", next))); // 5000-track safety cap
+        } catch (Exception e) { // first-page songs are still useful; never turn a continuation failure into an empty page
+            android.util.Log.w("MusicApi", "track continuation failed: " + e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface ContinuationFetcher {
+        JSONObject fetch(String token) throws Exception;
+    }
+
+    /** Pure continuation draining, shared by playlists, artists and regular channels. */
+    private static void drainContinuationPages(JSONArray tracks, @Nullable String initialToken, int maxPages,
+                                                ContinuationFetcher fetcher) throws Exception {
+        String token = initialToken;
+        Set<String> seenTokens = new HashSet<>();
+        for (int page = 0; token != null && !token.isEmpty() && page < maxPages; page++) {
+            if (!seenTokens.add(token)) return;
+            JSONObject more = fetcher.fetch(token);
+            if (more == null) return;
+            JSONArray items = continuationItems(more);
+            for (int i = 0; items != null && i < items.length(); i++) tracks.put(items.opt(i));
+            token = findContinuationToken(more, 0);
+        }
+    }
+
+    /** Both appendContinuationItemsAction and musicShelfContinuation response shapes. */
+    @Nullable
+    private static JSONArray continuationItems(JSONObject response) {
+        JSONObject appended = find(response.opt("onResponseReceivedActions"), "appendContinuationItemsAction");
+        if (appended == null) appended = find(response.opt("onResponseReceivedEndpoints"), "appendContinuationItemsAction");
+        if (appended != null && appended.optJSONArray("continuationItems") != null) {
+            return appended.optJSONArray("continuationItems");
+        }
+        JSONObject continuation = find(response.opt("continuationContents"), "musicShelfContinuation",
+                "musicPlaylistShelfContinuation", "musicShelfRenderer", "musicPlaylistShelfRenderer");
+        if (continuation != null && continuation.optJSONArray("contents") != null) {
+            return continuation.optJSONArray("contents");
+        }
+        return appended != null ? appended.optJSONArray("continuationItems") : null;
     }
 
     /** One page of YouTube Music's Home: it sends a few shelves at a time, then more on scroll (issue #304). */
@@ -705,7 +754,7 @@ final class MusicApi {
                         || "listen again".equalsIgnoreCase(shelf.title) || "speed dial".equalsIgnoreCase(shelf.title);
                 JSONObject more = obj(header, "moreContentButton", "buttonRenderer", "navigationEndpoint", "browseEndpoint");
                 if (more != null) {
-                    shelf.moreBrowseId = more.optString("browseId", null);
+                    shelf.moreBrowseId = normalizeBrowseId(more.optString("browseId", null));
                     shelf.moreParams = more.optString("params", null);
                 }
             }
@@ -721,7 +770,7 @@ final class MusicApi {
             JSONObject more = obj(list, "bottomEndpoint", "browseEndpoint");
             if (more == null) more = obj(firstRunEndpoint(list.opt("title")), "browseEndpoint");
             if (more != null) {
-                shelf.moreBrowseId = more.optString("browseId", null);
+                shelf.moreBrowseId = normalizeBrowseId(more.optString("browseId", null));
                 shelf.moreParams = more.optString("params", null);
             }
             items(list.optJSONArray("contents"), shelf);
@@ -892,6 +941,74 @@ final class MusicApi {
         return false;
     }
 
+    /** YouTube Music generated playlists arrive as OLAK; browsing one needs its VL form. */
+    @Nullable
+    private static String normalizeBrowseId(@Nullable String id) {
+        if (id == null || id.isEmpty()) return id;
+        if (id.startsWith("OLAK")) return "VL" + id; // OLAK... -> VLOLAK...
+        // VLOLAK..., MPLAUC..., UC... and every other browse id stay exactly as sent.
+        return id;
+    }
+
+    private static boolean hasSongs(List<Shelf> shelves) {
+        for (Shelf shelf : shelves) {
+            for (Item item : shelf.items) if (item.kind == SONG && item.playable()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Regular YouTube channels often have no YouTube Music Top Songs. Keep their own videos as
+     * channel-scoped songs instead of rendering an empty Songs page; truly empty channels stay empty.
+     */
+    private static void addChannelFallback(List<Shelf> out, JSONObject response, @Nullable String browseId,
+                                            @Nullable String channelName) {
+        if (browseId == null || !browseId.startsWith("UC") || hasSongs(out)) return;
+        List<Item> videos = channelVideos(response, channelName);
+        if (videos.isEmpty()) return;
+        Shelf shelf = new Shelf();
+        shelf.title = "Videos"; // playable channel content, not an empty Songs section
+        shelf.items.addAll(videos);
+        add(out, shelf);
+    }
+
+    /** Videos already returned on this channel page; never pads an empty channel with global search results. */
+    private static List<Item> channelVideos(JSONObject response, @Nullable String channelName) {
+        List<Item> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        List<JSONObject> renderers = new ArrayList<>();
+        collect(response, "gridVideoRenderer", renderers, 0);
+        collect(response, "videoRenderer", renderers, 0);
+        collect(response, "compactVideoRenderer", renderers, 0);
+        collect(response, "playlistVideoRenderer", renderers, 0);
+        for (JSONObject renderer : renderers) {
+            if (renderer == null) continue;
+            String videoId = renderer.optString("videoId", null);
+            if (videoId == null || videoId.isEmpty() || !seen.add(videoId)) continue;
+            String title = text(renderer.opt("title"));
+            if (title == null || title.isEmpty()) continue;
+            String owner = firstNonEmpty(text(renderer.opt("ownerText")), text(renderer.opt("shortBylineText")),
+                    text(renderer.opt("longBylineText")), text(renderer.opt("author")), channelName);
+            Item item = new Item();
+            item.kind = SONG;
+            item.title = title;
+            item.videoId = videoId;
+            item.artist = owner;
+            item.subtitle = owner;
+            item.art = thumb(renderer);
+            String duration = text(renderer.opt("lengthText"));
+            item.duration = duration != null ? duration : renderer.optString("lengthSeconds", null);
+            out.add(item);
+        }
+        return out;
+    }
+
+    @Nullable
+    private static String firstNonEmpty(@Nullable String... values) {
+        for (String value : values) if (value != null && !value.isEmpty()) return value;
+        return null;
+    }
+
     /** First endpoint wins: an item's own link is read before its play overlay's. */
     private static void endpoint(Item item, @Nullable JSONObject endpoint) {
         if (endpoint == null) return;
@@ -903,7 +1020,7 @@ final class MusicApi {
         }
         JSONObject browse = endpoint.optJSONObject("browseEndpoint");
         if (browse != null && item.browseId == null && item.videoId == null) {
-            item.browseId = browse.optString("browseId", null);
+            item.browseId = normalizeBrowseId(browse.optString("browseId", null));
             item.params = browse.optString("params", null);
             String page = String.valueOf(path(browse, "browseEndpointContextSupportedConfigs",
                     "browseEndpointContextMusicConfig", "pageType"));
