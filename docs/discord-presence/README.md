@@ -57,7 +57,7 @@ A new add-on build keeps this contract, or the app changes together with it.
 
 1. `./gradlew :discord-addon:addonDex` writes `discord-addon/build/addon/discord-presence-1.dex`.
 2. Put its size and SHA-256 into `DiscordAddon.SIZE` / `SHA256`.
-3. Upload it to a new pre-release of yashoncode/meetube (not marked latest) and point
+3. Upload it to a new pre-release of BrutalDesu/tunedac (not marked latest) and point
    `DiscordAddon.URL` at it. A published asset is never replaced: phones on older versions pin
    its hash.
 

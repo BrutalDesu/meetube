@@ -6,7 +6,7 @@ Companion: `STATUS.md` (current state + backlog), root `CLAUDE.md` (hard rules).
 
 ## 1. Repo topology
 
-- `origin` = github.com/yashoncode/meetube (`main`).
+- `origin` = github.com/BrutalDesu/tunedac (`main`).
 - Submodules `MediaServiceCore`, `SharedModules` = our forks; remote name
   `fork`, branch `master`. Commit inside the submodule → push `fork master` →
   commit the pointer bump in main. Upstream (yuliskov) fixes for YouTube

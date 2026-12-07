@@ -30,11 +30,11 @@ them.
 ## Trying your translation
 
 Merged translations ship in the next release, and every release is on the
-[releases page](https://github.com/yashoncode/meetube/releases).
+[releases page](https://github.com/BrutalDesu/tunedac/releases).
 
 To have your language added, copy the English file into a new `values-<language>` folder and
 translate it. If you think a string is unclear or wrong in English,
-[open an issue](https://github.com/yashoncode/meetube/issues/new/choose).
+[open an issue](https://github.com/BrutalDesu/tunedac/issues/new/choose).
 
 ## For developers
 

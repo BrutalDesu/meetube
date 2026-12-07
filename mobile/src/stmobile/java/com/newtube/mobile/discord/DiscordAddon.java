@@ -42,7 +42,7 @@ import dalvik.system.DexClassLoader;
  */
 public final class DiscordAddon {
     private static final String TAG = "DiscordAddon";
-    private static final String URL = "https://github.com/yashoncode/meetube/releases/download/discord-status-addon-v1/discord-presence-1.dex";
+    private static final String URL = "https://github.com/BrutalDesu/tunedac/releases/download/discord-status-addon-v1/discord-presence-1.dex";
     public static final long SIZE = 18988;
     private static final String SHA256 = "2b010dd28467188bbee8bc47468b46fca37c8f046478ca597b426a05814b969f";
     private static final String ENTRY = "io.yash.meetube.discord.Presence";

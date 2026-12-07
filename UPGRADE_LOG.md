@@ -364,3 +364,32 @@ Fork (`origin`): `https://github.com/BrutalDesu/meetube.git`
 ### 6. Merge + release pending
 - Feature branch pushed; `main` merge + tag + CI + GitHub Release fields recorded in final report upon completion.
 
+## 18. Repository rename `BrutalDesu/meetube` -> `BrutalDesu/tunedac` + Full TuneDAC README + URL Repair
+
+### Repository + remotes + metadata
+- Renamed GitHub repo **`BrutalDesu/meetube` -> `BrutalDesu/tunedac`**; old URLs redirect safely; repo rename only, no app/package/class/SharedPreferences renames; **`v3.7.1`** + original signed APKs untouched.
+- `origin` -> `https://github.com/BrutalDesu/tunedac.git`; `upstream` remains `https://github.com/yashoncode/meetube.git`; **no pushes to `upstream`**; only `origin`.
+- `MediaServiceCore` + `SharedModules` submodules untouched; `BrutalDesu/MediaServiceCore`, `SharedModules`, `yashoncode/meetube` intentional upstream attribution retained; `MediaServiceCore` URLs NOT renamed.
+- GitHub About `description`: `TuneDAC: Android YouTube & Hi-Res Music client powered by a Dual-Deck Rust AAudio engine, 64-bit Parametric EQ, DJ Auto-Mix, and external lossless add-ons.`
+- GitHub `homepageUrl=""`; removed `meetubeapps.vercel.app/`; removed `meetube` topic; topics `android`, `rust`, `audio-dsp`, `parametric-eq`, `aaudio`, `hi-res-audio`, `youtube-client`, `music-player`.
+
+### README rewritten
+- Complete clean **TuneDAC** + **TuneDAC Music** README; no upstream MeeTube title/tagline, MeeTube TV promo, `MeeTube_<version>_*.apk`, upstream Telegram, upstream Buy Me a Coffee, upstream UPI, `meetubeapps.vercel.app`, or unaffiliated MeeTube branding.
+- Sections: intro + latest download + disclaimer; native Dual-Deck Rust AAudio / Symphonia `libmeetube_dsp.so`; 64-bit `f64`, up to32-band parametric EQ / RBJ, Auto-Preamp, soft limiter, presets, AutoEq, EqualizerAPO; DJ Auto-Mix + Mix Next + 3-band bass-swap; BS2B; FFT `.wav` IR convolver; MIT KEMAR HRTF spatializer; True-Peak BS.1770 LUFS; NFFT=6144 Karaoke; Hi-Res / 32-bit Float + USB DAC + Bit-Perfect + Signal Path; external OpenSubsonic / Navidrome / Jellyfin + custom add-ons + offline cache + local scanner + LRCLIB; Media3 `1.11.1`, `SurfaceView`, `[HW]`, hardware-first codecs + async queue + preloading + Stats for Nerds; inherited ad-free YouTube / Music, SponsorBlock, Return YouTube Dislike, DeArrow, background/PiP, 4K, Android Auto + tablet.
+- Real `TuneDAC_<version>_arm64-v8a.apk`, `_armeabi-v7a`, `_universal`, `_x86`; Android 7.0+; 16 KB; `tunedac.json`; JDK + Cargo + NDK; commands `cargo test --locked ...`, `./gradlew :mobile:assembleStmobileDebug`, `:mobile:assembleStmobileRelease`, `:mobile:lintStmobileDebug -PtranslationLint`; clone `BrutalDesu/tunedac`.
+- **GPLv3 attribution:** `TuneDAC` fork of `MeeTube` `© 2026-present yashoncode`; SmartTube `@yuliskov`; NewTube `@aleixrodriala`; AutoEq `@jaakkopasanen`; code originating SmartTube / NewTube MIT `© 2020-present yuliskov`; `LICENSE`; `THIRD_PARTY_NOTICES.md`. **No `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.reuse`, or `MediaServiceCore` contents modified.**
+
+### Active repository / updater / release URL repair (history intentionally untouched)
+- Replaced `BrutalDesu/meetube` active references + `BrutalDesu/meetube.git` cloning + badges + source/license + issue + About + release/download + workflow + raw GitHub + API GitHub + release API + app updater + `GITHUB_REPOSITORY` dynamic release paths + `Lyrics` agent references with **`BrutalDesu/tunedac`**.
+- `common/src/main/res/values/strings.xml`, `mobile/src/stmobile/res/values/strings_mobile.xml`, `values-zh-rTW`, `Lyrics`, `AboutPeople`, `DiscordAddon`, `KaraokePack`, `MeeTuneSpotify`, `tools/update_manifest.py`, `tools/telegram_beta.py` inspected; active downloads repointed.
+- `common/src/main/res/values/update_urls.xml`: `yashoncode/meetube` updater URLs -> `BrutalDesu/tunedac`; `meetube.json` -> **`tunedac.json`**; Both `releases/latest/download/tunedac.json` + `releases/download/latest/tunedac.json` point at BrutalDesu/tunedac; stale `release.yml` comment corrected to `build-release.yml`.
+- `tools/update_manifest.py`: `REPO=BrutalDesu/tunedac`; docstrings `meetube.json` -> `tunedac.json`; TuneDAC naming; URL base `https://github.com/BrutalDesu/tunedac/releases/download/<tag>`; generated APK names unchanged `TuneDAC_X.Y.Z_*`.
+- `.github/workflows/build-release.yml`: inspected signing secrets + `SIGNED_RELEASE`, `base_url`, `GITHUB_REPOSITORY`, release creation + `gh release upload`, tag/dispatch rules, `tunedac.json`, release artifacts + title; release publishing already `BrutalDesu/tunedac` after rename; no secret values; `SIGNING_KEY`, `KEY_STORE_PASSWORD`, `ALIAS`, `KEY_PASSWORD`.
+- `.github/workflows/build-release.yml` triggers `main`, `feat/**`, `v*`, `pull_request`, `workflow_dispatch`; one `vX.Y.Z` tag OR dispatch `publish_release=true`, not both. CI repo `BrutalDesu/tunedac`, no `BrutalDesu/meetube`, no `yashoncode/meetube` updater fallback, no `meetubeapps.vercel.app`.
+- `.github/FUNDING.yml` upstream custom + Buy Me a Coffee removed (`custom: []`); `.github` issue/config links repointed + user-visible app name corrected while `MeeTube TV` sibling name preserved.
+- Leave historical `CHANGELOG*`, `UPGRADE_LOG`, intentional attribution `yashoncode/meetube`, `SmartTube`, `NewTube`, `MeeTube`, `meetube` internal package names, `libmeetube_dsp.so`, `MeeTune*` class keys, `meetube_*` prefs keys + `io.brutal.tunedac` application id unchanged.
+
+### `v3.7.1` release asset repair + freshly built artifacts pending verification
+- Download `v3.7.1` `tunedac.json`, replace only `BrutalDesu/meetube` -> `BrutalDesu/tunedac`, verify `downloadUrlList*` `.apk` + `.json` URLs + version fields, re-upload **only** `tunedac.json --clobber`; no signed APK bytes rewritten.
+- Rebuilt current `main` signed R8 artifacts for installation on **both** connected arm64 Android devices + separate GitHub artifact release; original `v3.7.1` remains intact. Device serials `W8J7XOX8YH9PLZFE` (Android16 tablet `OPD2203`) + `10.49.207.134:5555` (Android11 phone `Realme_5_Pro` / `RMX1971`, pinned, never other devices); app id `io.brutal.tunedac`.
+

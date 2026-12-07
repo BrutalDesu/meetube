@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write meetube.json, the manifest the in-app updater reads (Settings -> About -> Check for updates).
+"""Write tunedac.json, the manifest the in-app updater reads (Settings -> About -> Check for updates).
 
 Format (SharedModules appupdatechecker2, UpdateManifest): a "package" object with the download
 links, one list per ABI ("downloadUrlList_<Build.SUPPORTED_ABIS[0]>") plus "downloadUrlList" for any
@@ -14,7 +14,7 @@ in every language the app ships (issue #324). A CHANGELOG.<language>.md (CHANGEL
 language its own lines; the others get CHANGELOG.md through Google Translate, and a language the
 translator fails falls back to English in the app. Usage (release.yml runs it on the built APKs):
 
-    tools/update_manifest.py --tag v1.10.3 --dist dist --out dist/meetube.json
+    tools/update_manifest.py --tag v1.10.3 --dist dist --out dist/tunedac.json
 """
 import argparse
 import json
@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-REPO = "BrutalDesu/meetube"
+REPO = "BrutalDesu/tunedac"
 # x86_64 and anything else get the universal APK (arm64-v8a + armeabi-v7a), the README's "not sure"
 # file: x86_64 devices run it through ARM translation. One without translation had no release APK
 # to install in the first place (the x86 one runs only where 32-bit x86 is also supported).
@@ -33,12 +33,12 @@ ABIS = ["arm64-v8a", "armeabi-v7a", "x86"]
 SKIP_SECTIONS = re.compile(r"still limited|behind the scenes|todav[ií]a limitad|sigue limitad|entre bastidores",
                            re.IGNORECASE)
 MAX_LINES_PER_VERSION = 6
-BRAND = re.compile(r"\bMee(?:Tune|Tube)\w*")  # MeeTune, MeeTuneMix, MeeTube: never translated
+BRAND = re.compile(r"\b(?:TuneDAC\w*|Mee(?:Tune|Tube)\w*)")  # app names: never translated
 # The last line of the newest version's notes in the update sheet and "What's new".
 SUPPORT_LINES = {
-    "en": "If MeeTube makes your day a little better, please consider buying me a coffee (sudo brew coffee in About). "
+    "en": "If TuneDAC makes your day a little better, please consider buying me a coffee (sudo brew coffee in About). "
           "It keeps the updates coming. No pressure at all, thank you for being here ❤️",
-    "es": "Si MeeTube te alegra un poco el día, considera invitarme a un café (sudo brew coffee en Acerca de). "
+    "es": "Si TuneDAC te alegra un poco el día, considera invitarme a un café (sudo brew coffee en Acerca de). "
           "Así siguen llegando las actualizaciones. Sin ninguna presión, gracias por estar aquí ❤️",
 }
 

@@ -46,7 +46,7 @@ public final class KaraokePack {
 
     private static final String TAG = "KaraokePack";
     private static final String VERSION = "1";
-    private static final String RELEASE = "https://github.com/yashoncode/meetube/releases/download/karaoke-1/karaoke-";
+    private static final String RELEASE = "https://github.com/BrutalDesu/tunedac/releases/download/karaoke-1/karaoke-";
     private static final String DEX = "classes.dex";
     private static final String RUNTIME = "runtime";
     private static final String MODEL = "model";

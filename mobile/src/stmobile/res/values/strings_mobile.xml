@@ -712,7 +712,7 @@
     <string name="mobile_about_share">Share TuneDAC</string>
     <string name="mobile_about_share_desc">Send the link to someone who\'d like it</string>
     <string name="mobile_about_share_text">TuneDAC - a YouTube &amp; Hi-Res music client built on SmartTube: %1$s</string>
-    <string name="mobile_about_repo_url" translatable="false">https://github.com/BrutalDesu/meetube</string>
+    <string name="mobile_about_repo_url" translatable="false">https://github.com/BrutalDesu/tunedac</string>
     <!-- MEETUBE(about): the card at the top of About. -->
     <string name="mobile_about_dev_name" translatable="false">Yashwanth</string>
     <string name="mobile_about_dev_handle" translatable="false">github.com/yashoncode</string>
@@ -769,7 +769,7 @@
     <string name="mobile_about_credit_newtube">NewTube: the phone app TuneDAC grew from</string>
     <string name="mobile_about_credit_backdrop">Backdrop: the liquid glass lens on the bars</string>
     <string name="mobile_about_credit_autoeq">AutoEq: the headphone correction profiles</string>
-    <string name="mobile_about_site_url" translatable="false">https://github.com/BrutalDesu/meetube</string>
+    <string name="mobile_about_site_url" translatable="false">https://github.com/BrutalDesu/tunedac</string>
     <!-- Experimental SABR playback (was strings_sabr.xml) -->
     <string name="sabr_vod_option">Prefer SABR even when links work (experimental; next VOD)</string>
     <string name="sabr_vod_stopped">Experimental SABR playback stopped. Tap play to retry, or disable SABR in Settings.</string>

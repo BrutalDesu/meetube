@@ -17,7 +17,7 @@ screen in `ui/settings/`: a new setting is a row there (design and per-row audit
 `docs/settings/`), never a row in the TV `*SettingsPresenter`s, which Settings no longer opens.
 
 ## Repos & commit order
-- Main: `origin` = github.com/yashoncode/meetube, branch `main` (pushed from local `meetube-root`).
+- Main: `origin` = github.com/BrutalDesu/tunedac, branch `main` (pushed from local `meetube-root`).
 - Submodules, branch `master`, `upstream` = yuliskov/<name>. `MediaServiceCore`:
   `origin` = yashoncode/MediaServiceCore (our fork, made 2026-10-18), `newtube` =
   aleixrodriala/MediaServiceCore (NewTube's, pull its fixes from there).
