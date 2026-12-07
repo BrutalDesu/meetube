@@ -137,6 +137,10 @@ public final class AmbientGlow implements Runnable {
     void stop() {
         mRunning = false;
         mHost.removeCallbacks(this);
+        mFill.stopFade();
+        mBar.stopFade();
+        mDrawable.stopFade();
+        mSideGlow.stopFade();
     }
 
     /** {@code area} (the video box) gets the ambient fill as its background; null gives it back black. */
@@ -174,7 +178,7 @@ public final class AmbientGlow implements Runnable {
 
     @Override
     public void run() {
-        if (!mRunning) {
+        if (!mRunning || !com.newtube.mobile.dsp.DspLifecycle.isUiActive()) {
             return;
         }
         boolean fill = mFillHost != null && mFillHost.isShown();
@@ -304,6 +308,13 @@ public final class AmbientGlow implements Runnable {
             mFadeIn.start();
         }
 
+        void stopFade() {
+            if (mFadeIn != null) {
+                mFadeIn.cancel();
+                mFadeIn = null;
+            }
+        }
+
         @Override
         public void draw(@NonNull Canvas canvas) {
             // Its own box only: the video area does not clip its children's parent (clipChildren
@@ -365,6 +376,13 @@ public final class AmbientGlow implements Runnable {
                 invalidateSelf();
             });
             mFadeIn.start();
+        }
+
+        void stopFade() {
+            if (mFadeIn != null) {
+                mFadeIn.cancel();
+                mFadeIn = null;
+            }
         }
 
         @Override
@@ -438,6 +456,13 @@ public final class AmbientGlow implements Runnable {
                 invalidateSelf();
             });
             mFadeIn.start();
+        }
+
+        void stopFade() {
+            if (mFadeIn != null) {
+                mFadeIn.cancel();
+                mFadeIn = null;
+            }
         }
 
         @Override

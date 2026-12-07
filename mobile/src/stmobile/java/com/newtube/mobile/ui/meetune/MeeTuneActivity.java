@@ -2106,6 +2106,7 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
     @Override
     protected void onResume() {
         super.onResume();
+        MeeTunePlaying.setPlayerOpen(false);
         MiniPlayerBridge.registerMiniHost(this);
         placeMiniCard();
         syncMini();

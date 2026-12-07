@@ -4365,6 +4365,7 @@ public class MobilePlaybackActivity extends MobileActivity
         }
         showAudioCover(getVideo());
         updatePipActions();
+        applyAmbientSetting();
         if (announce) {
             com.newtube.mobile.ui.common.MobileSnackbar.show(this, audioOnly ? R.string.mobile_player_audio_only : R.string.mobile_player_audio_off);
         }
@@ -4386,14 +4387,16 @@ public class MobilePlaybackActivity extends MobileActivity
                 && com.newtube.mobile.ui.meetune.MeeTune.musicPlayer(this);
         com.newtube.mobile.ui.meetune.MeeTuneEq.setPlaying(music); // MeeTune's equalizer: its songs only
         if (mExoPlayerController != null) { // MeeTune's Streaming quality: its songs only
-            mExoPlayerController.setMaxAudioBitrate(music
-                    ? com.newtube.mobile.ui.meetune.MeeTune.maxAudioBitrate(this) : Integer.MAX_VALUE);
+            mExoPlayerController.setMaxAudioBitrate(
+                    music ? com.newtube.mobile.ui.meetune.MeeTune.maxAudioBitrate(this) : Integer.MAX_VALUE,
+                    music && !com.newtube.mobile.ui.meetune.MeeTune.isVideoSong(item));
         }
         if (!music) {
             if (mMeeTune != null) {
                 mMeeTune.dropVideo(); // a MeeTube video gets its picture back
                 mMeeTune.hide();
                 ViewCompat.requestApplyInsets(findViewById(android.R.id.content));
+                applyAmbientSetting();
             }
             if (item != null && mMeeTuneAudioOnly && mAudioOnly) {
                 setAudioOnly(false, false); // MeeTune turned it on; the video gets its picture back
@@ -4415,6 +4418,7 @@ public class MobilePlaybackActivity extends MobileActivity
             setAudioOnly(true, false);
             mMeeTuneAudioOnly = true;
         }
+        applyAmbientSetting();
     }
 
     private MeeTunePlayerSkin.Controls meeTuneControls() {
@@ -4423,16 +4427,21 @@ public class MobilePlaybackActivity extends MobileActivity
                 return mExoPlayerController != null ? mExoPlayerController.getPositionMs() : 0;
             }
             @Override public androidx.media3.exoplayer.ExoPlayer player() {
-                return mPlayer;
+                return mExoPlayerController != null ? mExoPlayerController.getExoPlayer() : mPlayer;
             }
             @Override public void videoBack() {
-                if (mPlayer != null && mSessionSurface != null) mPlayer.setVideoSurface(mSessionSurface);
+                androidx.media3.exoplayer.ExoPlayer p = player();
+                if (p != null && mSessionSurface != null) p.setVideoSurface(mSessionSurface);
             }
             @Override public long duration() {
                 return mExoPlayerController != null ? mExoPlayerController.getDurationMs() : 0;
             }
             @Override public boolean live() {
-                return mPlayer != null && mPlayer.isCurrentMediaItemLive();
+                if (mExoPlayerController != null && mExoPlayerController.isTrackSwitching()) {
+                    return false;
+                }
+                androidx.media3.exoplayer.ExoPlayer p = player();
+                return p != null && p.isCurrentMediaItemLive();
             }
             @Override public boolean playing() {
                 return mExoPlayerController != null && mExoPlayerController.getPlayWhenReady();
@@ -6204,7 +6213,9 @@ public class MobilePlaybackActivity extends MobileActivity
      * mode switch says - Settings, or the gear sheet's own row.
      */
     private void applyAmbientSetting() {
-        boolean ambient = AmbientGlow.isOn(this);
+        boolean ambient = AmbientGlow.isOn(this)
+                && !mAudioOnly
+                && (mMeeTune == null || !mMeeTune.isShown());
         if (ambient && mAmbient == null && mVideoTexture != null && mWatchContent != null) {
             mAmbient = new AmbientGlow(mWatchContent, mVideoTexture, ambientPageColor());
             mAmbient.setBar(findViewById(android.R.id.content)); // the status bar glows too
@@ -6832,6 +6843,10 @@ public class MobilePlaybackActivity extends MobileActivity
      * while playing (a short video's line glides instead of stepping), once a second otherwise.
      */
     private void onLineTick() {
+        if (mMeeTune != null && mMeeTune.isShown()) {
+            Utils.postDelayed(mLineUpdateRunnable, 1_000);
+            return;
+        }
         boolean shorts = isShortsMode();
         if (mIsStopped || mControlsVisible || mPlayer == null || mExoPlayerController == null
                 || (!mTimeBar.isLineShownWhenHidden() && !shorts)) {
@@ -6855,6 +6870,10 @@ public class MobilePlaybackActivity extends MobileActivity
     }
 
     private void onProgressTick() {
+        if (mMeeTune != null && mMeeTune.isShown()) {
+            Utils.postDelayed(mProgressUpdateRunnable, 1_000);
+            return;
+        }
         if (mIsStopped || !mControlsVisible || mPlayer == null || mExoPlayerController == null) {
             return;
         }

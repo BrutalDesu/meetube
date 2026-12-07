@@ -180,7 +180,8 @@ public class GlassView extends FrameLayout {
     @Nullable private Object mHighlight;
 
     private final ViewTreeObserver.OnPreDrawListener mTrackPosition = () -> {
-        if (mSource != null && isShown() && mGlassShown && getAlpha() > 0.01f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && mSource != null && mSource.node != null && isShown() && mGlassShown && getAlpha() > 0.01f
                 && mSource.sampling && !BatterySaver.lite()
                 && (mSource.generation() != mRecordedSourceGen || hasMoved())) {
             invalidate(); // re-record only when visible and moved or source changed
@@ -194,7 +195,8 @@ public class GlassView extends FrameLayout {
      * a smear trailing the page). Any scroll in the window re-records it.
      */
     private final ViewTreeObserver.OnScrollChangedListener mTrackScroll = () -> {
-        if (mSource != null && isShown() && mGlassShown && getAlpha() > 0.01f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && mSource != null && mSource.node != null && isShown() && mGlassShown && getAlpha() > 0.01f
                 && mSource.sampling && !BatterySaver.lite()) {
             invalidate();
         }
@@ -411,14 +413,18 @@ public class GlassView extends FrameLayout {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        getViewTreeObserver().addOnPreDrawListener(mTrackPosition);
-        getViewTreeObserver().addOnScrollChangedListener(mTrackScroll);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getViewTreeObserver().addOnPreDrawListener(mTrackPosition);
+            getViewTreeObserver().addOnScrollChangedListener(mTrackScroll);
+        }
     }
 
     @Override
     protected void onDetachedFromWindow() {
-        getViewTreeObserver().removeOnPreDrawListener(mTrackPosition);
-        getViewTreeObserver().removeOnScrollChangedListener(mTrackScroll);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getViewTreeObserver().removeOnPreDrawListener(mTrackPosition);
+            getViewTreeObserver().removeOnScrollChangedListener(mTrackScroll);
+        }
         super.onDetachedFromWindow();
     }
 
@@ -572,7 +578,7 @@ public class GlassView extends FrameLayout {
     }
 
     /** The corner as drawn, at the current size (NavLens clips the bar it re-draws to it). */
-    float corner() {
+    public float corner() {
         return radius(getWidth(), getHeight());
     }
 

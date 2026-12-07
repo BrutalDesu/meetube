@@ -22,7 +22,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
  * itself, so a list never has to be rebound when the song changes; for any other song it draws
  * nothing and looks again in a second.
  */
-final class MeeTunePlaying extends Drawable {
+public final class MeeTunePlaying extends Drawable {
     // Two slow waves a bar, never through zero: no bounce off the floor, which read as a stutter.
     private static final float[] SPEED = {2.3f, 3.1f, 2.7f};
     private static final float[] PHASE = {0f, 2.1f, 4.2f};
@@ -38,10 +38,28 @@ final class MeeTunePlaying extends Drawable {
     private final float[] mLevel = {REST, REST, REST};
     private long mLast;
     private final Runnable mTick = this::invalidateSelf;
+    private static volatile boolean sPlayerOpen;
+    private static final java.util.WeakHashMap<MeeTunePlaying, Boolean> sInstances = new java.util.WeakHashMap<>();
+
+    /** Pauses occluded home-screen cover animations whenever fullscreen player covers the window. */
+    public static void setPlayerOpen(boolean open) {
+        if (sPlayerOpen == open) return;
+        sPlayerOpen = open;
+        if (!open) {
+            synchronized (sInstances) {
+                for (MeeTunePlaying d : sInstances.keySet()) {
+                    if (d != null && d.isVisible()) d.invalidateSelf();
+                }
+            }
+        }
+    }
 
     private MeeTunePlaying(Context context, String videoId) {
         mContext = context.getApplicationContext();
         mVideoId = videoId;
+        synchronized (sInstances) {
+            sInstances.put(this, Boolean.TRUE);
+        }
         mVeil.setColor(0x33000000);
         mGlass.setColor(0x26FFFFFF);
         mEdge.setStyle(Paint.Style.STROKE);
@@ -56,16 +74,34 @@ final class MeeTunePlaying extends Drawable {
     }
 
     @Override
+    public boolean setVisible(boolean visible, boolean restart) {
+        boolean changed = super.setVisible(visible, restart);
+        if (!visible) {
+            unscheduleSelf(mTick);
+        } else if (changed || restart) {
+            unscheduleSelf(mTick);
+            mLast = SystemClock.uptimeMillis();
+            invalidateSelf();
+        }
+        return changed;
+    }
+
+    @Override
     public void draw(@NonNull Canvas canvas) {
+        unscheduleSelf(mTick);
+        if (sPlayerOpen || !isVisible() || !com.newtube.mobile.dsp.DspLifecycle.isUiActive()) {
+            return;
+        }
         PlaybackPresenter player = PlaybackPresenter.instance(mContext);
         Video video = player.getVideo();
         // The last song stays the player's video after it closes: no player, no mark (the cover kept it).
         boolean current = video != null && player.getView() != null && mVideoId.equals(video.videoId) && MeeTune.isMusic(video);
         boolean playing = current && player.isPlaying();
         long now = SystemClock.uptimeMillis();
+        long dt = mLast == 0 ? 0L : Math.max(0L, Math.min(200L, now - mLast));
         boolean settling = false;
         float t = now / 1000f;
-        float ease = Math.min(1f, (now - mLast) / 120f); // frame-rate free: about 120 ms to catch up
+        float ease = Math.min(1f, dt / 120f); // frame-rate free: about 120 ms to catch up
         mLast = now;
         for (int i = 0; i < 3; i++) {
             float target = playing ? 0.55f + 0.25f * (float) Math.sin(t * SPEED[i] + PHASE[i])
@@ -73,8 +109,7 @@ final class MeeTunePlaying extends Drawable {
             mLevel[i] += (target - mLevel[i]) * ease;
             settling |= Math.abs(target - mLevel[i]) > 0.005f;
         }
-        unscheduleSelf(mTick);
-        scheduleSelf(mTick, now + (playing || settling ? 16 : current ? 300 : 1000));
+        scheduleSelf(mTick, now + (playing || settling ? 75 : current ? 500 : 1500));
         if (!current) return;
 
         Rect b = getBounds();
