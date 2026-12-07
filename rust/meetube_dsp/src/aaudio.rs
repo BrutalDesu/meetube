@@ -24,6 +24,9 @@ mod android_impl {
     pub const AAUDIO_STREAM_STATE_STARTING: i32 = 3;
     pub const AAUDIO_STREAM_STATE_STARTED: i32 = 4;
     pub const AAUDIO_STREAM_STATE_PAUSING: i32 = 5;
+    pub const AAUDIO_STREAM_STATE_STOPPED: i32 = 10;
+    pub const AAUDIO_STREAM_STATE_CLOSED: i32 = 12;
+    pub const AAUDIO_STREAM_STATE_DISCONNECTED: i32 = 13;
 
     #[repr(C)]
     pub struct AAudioStreamBuilder {
@@ -76,6 +79,7 @@ mod android_impl {
         stream_set_buffer_size_in_frames: unsafe extern "C" fn(*mut AAudioStream, i32) -> i32,
         stream_get_device_id: unsafe extern "C" fn(*mut AAudioStream) -> i32,
         stream_get_state: Option<unsafe extern "C" fn(*mut AAudioStream) -> i32>,
+        stream_get_xrun_count: Option<unsafe extern "C" fn(*mut AAudioStream) -> i32>,
     }
 
     unsafe impl Sync for AAudioApi {}
@@ -133,6 +137,7 @@ mod android_impl {
                 )?,
                 stream_get_device_id: sym(lib, b"AAudioStream_getDeviceId\0")?,
                 stream_get_state: sym(lib, b"AAudioStream_getState\0"),
+                stream_get_xrun_count: sym(lib, b"AAudioStream_getXRunCount\0"),
             })
         })
         .as_ref()
@@ -159,6 +164,7 @@ mod android_impl {
         recover_signal: Mutex<()>,
         recover_cv: Condvar,
         stream_ptr: AtomicPtr<AAudioStream>,
+        xrun_baseline: AtomicI32,
     }
 
     extern "C" fn data_callback(
@@ -229,6 +235,7 @@ mod android_impl {
                 recover_signal: Mutex::new(()),
                 recover_cv: Condvar::new(),
                 stream_ptr: AtomicPtr::new(std::ptr::null_mut()),
+                xrun_baseline: AtomicI32::new(0),
             });
             let ctx_raw = Arc::into_raw(ctx.clone()) as *mut CallbackContext;
             let ctx_bg = ctx.clone();
@@ -395,13 +402,31 @@ mod android_impl {
                 return Self::open_stream_internal(&self.ctx, self.ctx_raw);
             }
             if let Some(api) = api() {
-                if let Some(get_state) = api.stream_get_state {
-                    let mut st = unsafe { get_state(current) };
-                    if st == AAUDIO_STREAM_STATE_STARTING || st == AAUDIO_STREAM_STATE_STARTED {
-                        return true;
+                let xrun_count = api
+                    .stream_get_xrun_count
+                    .map(|get_xruns| unsafe { get_xruns(current) }.max(0))
+                    .unwrap_or(0);
+                let xrun_baseline = self.ctx.xrun_baseline.swap(xrun_count, Ordering::AcqRel);
+                let xrun_occurred = xrun_count > xrun_baseline;
+
+                let stream_state = api.stream_get_state.map(|get_state| unsafe { get_state(current) });
+                if stream_state == Some(AAUDIO_STREAM_STATE_STARTING)
+                    || stream_state == Some(AAUDIO_STREAM_STATE_STARTED)
+                {
+                    if xrun_occurred {
+                        // An underrun since the last start/track switch can leave scheduling in a
+                        // bad state. Reopen; leaving it RUNNING with an empty ring is not enough.
+                        Self::close_stream_internal(&self.ctx);
+                        let ok = Self::open_stream_internal(&self.ctx, self.ctx_raw);
+                        self.ctx.xrun_baseline.store(0, Ordering::Release);
+                        return ok;
                     }
-                    // Wait briefly if the HAL is finishing a transition into PAUSED before restarting.
-                    if st == AAUDIO_STREAM_STATE_PAUSING {
+                    return true;
+                }
+                // Wait briefly if the HAL is finishing a transition into PAUSED before restarting.
+                if stream_state == Some(AAUDIO_STREAM_STATE_PAUSING) {
+                    let mut st = AAUDIO_STREAM_STATE_PAUSING;
+                    if let Some(get_state) = api.stream_get_state {
                         for _ in 0..5 {
                             std::thread::sleep(std::time::Duration::from_millis(8));
                             st = unsafe { get_state(current) };
@@ -410,6 +435,21 @@ mod android_impl {
                             }
                         }
                     }
+                    if st == AAUDIO_STREAM_STATE_STARTING || st == AAUDIO_STREAM_STATE_STARTED {
+                        return true;
+                    }
+                }
+                // A stopped/closed/disconnected stream cannot recover by replaying into it. Reopen
+                // and restart cleanly on track switches and after output underruns/stops.
+                if stream_state == Some(AAUDIO_STREAM_STATE_STOPPED)
+                    || stream_state == Some(AAUDIO_STREAM_STATE_CLOSED)
+                    || stream_state == Some(AAUDIO_STREAM_STATE_DISCONNECTED)
+                    || xrun_occurred
+                {
+                    Self::close_stream_internal(&self.ctx);
+                    let ok = Self::open_stream_internal(&self.ctx, self.ctx_raw);
+                    self.ctx.xrun_baseline.store(0, Ordering::Release);
+                    return ok;
                 }
                 let res = unsafe { (api.stream_request_start)(current) };
                 if res == AAUDIO_OK {
@@ -427,6 +467,14 @@ mod android_impl {
                 return Self::open_stream_internal(&self.ctx, self.ctx_raw);
             }
             false
+        }
+
+        /// Reassert output using the currently requested HAL rate/device (never resetting routing
+        /// to device 0), reopening only when `start()` finds a stopped/underrun/stale stream.
+        pub fn ensure_playing(&self) -> bool {
+            let requested_rate = self.ctx.requested_rate.load(Ordering::Acquire);
+            let requested_device_id = self.ctx.requested_device_id.load(Ordering::Acquire);
+            self.start(requested_rate.max(0), requested_device_id.max(0))
         }
 
         pub fn pause(&self) {
@@ -464,7 +512,23 @@ mod android_impl {
         }
 
         pub fn is_playing(&self) -> bool {
-            self.ctx.want_playing.load(Ordering::Acquire) && self.is_open()
+            if !self.ctx.want_playing.load(Ordering::Acquire) || !self.is_open() {
+                return false;
+            }
+            let stream = self.ctx.stream_ptr.load(Ordering::Acquire);
+            if stream.is_null() {
+                return false;
+            }
+            if let Some(api) = api() {
+                if let Some(get_state) = api.stream_get_state {
+                    let state = unsafe { get_state(stream) };
+                    return state == AAUDIO_STREAM_STATE_STARTING
+                        || state == AAUDIO_STREAM_STATE_STARTED;
+                }
+            }
+            // Older NDK/runtime without AAudioStream_getState: `want_playing && open` is the best
+            // available fallback; start() still probes/reopens on track switches and errors.
+            true
         }
     }
 
@@ -519,6 +583,11 @@ mod host_impl {
             let rate = if requested_rate > 0 { requested_rate } else { 48_000 };
             self.sample_rate.store(rate, Ordering::Release);
             self.target.on_stream_config(rate, 2, device_id);
+            self.playing.store(true, Ordering::Release);
+            true
+        }
+
+        pub fn ensure_playing(&self) -> bool {
             self.playing.store(true, Ordering::Release);
             true
         }

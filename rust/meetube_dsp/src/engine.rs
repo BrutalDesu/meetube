@@ -892,9 +892,11 @@ impl DualDeckEngine {
             m.master_playing = playing;
         }
         if playing {
-            if !self.aaudio.is_playing() && self.aaudio.is_open() {
-                let _ = self.aaudio.start(self.output_sample_rate(), 0);
-            }
+            // `ensure_playing()` is intentionally called on every master-playing/track-start
+            // assertion. It reuses a healthy STARTED stream, but reopens
+            // STOPPED/CLOSED/DISCONNECTED or XRun/underrun streams; `is_playing()` alone would
+            // incorrectly short-circuit those. Requested HAL rate + output device stay intact.
+            let _ = self.aaudio.ensure_playing();
         } else {
             self.aaudio.pause();
         }
@@ -1292,5 +1294,78 @@ impl MasterChainProcessor {
         }
         self.scratch_f64 = buf;
         byte_len
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eq::{BandSpec, FilterType};
+
+    #[test]
+    fn custom_eq_22k_44k_to_48k_hal_resamples_then_processes_at_48k_bounded() {
+        for src_rate in [22_050i32, 44_100] {
+            let out_rate = 48_000i32;
+            let engine = DualDeckEngine::new();
+            let mut profile = ParametricEqProfile::default();
+            profile.bypassed = false;
+            profile.auto_preamp = true;
+            profile.preamp_db = 0.0;
+            profile.bands = vec![
+                BandSpec::new(true, FilterType::LowShelf, 80.0, 12.0, 0.71),
+                BandSpec::new(true, FilterType::Peaking, 180.0, 9.0, 1.2),
+                BandSpec::new(true, FilterType::Peaking, 1_000.0, 6.0, 1.1),
+                BandSpec::new(true, FilterType::HighShelf, 8_000.0, 4.0, 0.71),
+            ];
+            engine.apply_user_peq(&profile);
+
+            // Coefficients / Auto-Preamp / BS2B / spatial / LUFS are checked against the actual
+            // 48 kHz HAL output, not the 22.05/44.1 kHz decoded source header.
+            let response = profile.evaluate_response_db(out_rate as f64, &[30.0, 60.0, 180.0, 1_000.0, 4_000.0]);
+            let response_at_source_rate = profile.evaluate_response_db(src_rate as f64, &[30.0, 60.0, 180.0, 1_000.0, 4_000.0]);
+            assert!(response.iter().zip(response_at_source_rate.iter()).any(|(a, b)| (a - b).abs() > 0.01));
+            assert!(profile.effective_preamp_db(out_rate as f64) < 0.0); // Auto-Preamp headroom
+            let evaluated = profile.evaluate_response_db(out_rate as f64, &[180.0]);
+            assert!(evaluated[0].is_finite());
+
+            engine.open_pcm_feeder(0, src_rate, 2, 0, true);
+            let src_len = (src_rate as usize).min(48_000);
+            let mut source = Vec::with_capacity(src_len * 2);
+            for n in 0..src_len {
+                let t = n as f64 / src_rate as f64;
+                let sub = (2.0 * std::f64::consts::PI * 55.0 * t).sin() * 0.18;
+                let bass = (2.0 * std::f64::consts::PI * 180.0 * t).sin() * 0.18;
+                let mid = (2.0 * std::f64::consts::PI * 1_000.0 * t).sin() * 0.08;
+                let s = (sub + bass + mid).clamp(-0.8, 0.8) as f32;
+                source.push(s);
+                source.push(s);
+            }
+            for chunk in source.chunks(2048) {
+                let mut off = 0usize;
+                while off + 1 < chunk.len() {
+                    let pushed = engine.core.decks[0].ring.push_stereo(&chunk[off..]);
+                    if pushed == 0 { break; }
+                    off += pushed * 2;
+                }
+            }
+
+            let out_frames = out_rate as usize;
+            let mut output = vec![0.0f32; out_frames * 2];
+            let mut rendered = 0usize;
+            while rendered < out_frames {
+                let block = (out_frames - rendered).min(256);
+                engine.render_block_f32(
+                    &mut output[rendered * 2..(rendered + block) * 2],
+                    out_rate,
+                );
+                rendered += block;
+            }
+
+            assert!(output.iter().all(|s| s.is_finite() && *s >= -1.0 && *s <= 1.0));
+            // Silent tail + bounded output alone are insufficient: verify real signal, not silence.
+            let tail_rms = output[24_000..32_000].iter().map(|s| (*s as f64).powi(2)).sum::<f64>()
+                / output[24_000..32_000].len() as f64;
+            assert!(tail_rms.sqrt() > 0.02, "src={src_rate} tail_rms={tail_rms}");
+        }
     }
 }

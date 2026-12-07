@@ -4378,7 +4378,9 @@ public class MobilePlaybackActivity extends MobileActivity
     /** MeeTune's Streaming quality changed: the song playing takes it at once. */
     void applyMeeTuneQuality() {
         if (mExoPlayerController != null && com.newtube.mobile.ui.meetune.MeeTune.isMusic(getVideo())) {
-            mExoPlayerController.setMaxAudioBitrate(com.newtube.mobile.ui.meetune.MeeTune.maxAudioBitrate(this));
+            boolean lockTopMusicAudio = !com.newtube.mobile.ui.meetune.MeeTune.isVideoSong(getVideo());
+            mExoPlayerController.setMaxAudioBitrate(
+                    com.newtube.mobile.ui.meetune.MeeTune.maxAudioBitrate(this), lockTopMusicAudio);
         }
     }
 

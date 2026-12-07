@@ -38,8 +38,8 @@
     <string name="mobile_signin_step1_title">Toca “Continuar con Google”</string>
     <string name="mobile_signin_step1_caption">La página de Google se abre aquí mismo.</string>
     <string name="mobile_signin_step2_title">Elige tu cuenta y permite el acceso</string>
-    <string name="mobile_signin_step2_caption">La página puede mencionar una TV u otro dispositivo — es normal: MeeTube inicia sesión igual que una TV, así tu contraseña nunca pasa por la app.</string>
-    <string name="mobile_signin_step3_title">Vuelve a MeeTube</string>
+    <string name="mobile_signin_step2_caption">La página puede mencionar una TV u otro dispositivo — es normal: TuneDAC inicia sesión igual que una TV, así tu contraseña nunca pasa por la app.</string>
+    <string name="mobile_signin_step3_title">Vuelve a TuneDAC</string>
     <string name="mobile_signin_step3_caption">La sesión se completa sola — no hay que hacer nada más.</string>
     <string name="mobile_signin_code_label">Google mostrará este código — comprueba que coincide:</string>
     <string name="mobile_signin_copy_hint">Toca el código para copiarlo</string>
@@ -477,13 +477,13 @@
 
     <!-- NEWTUBE(update-flow) -->
     <string name="mobile_update_checking">Buscando actualizaciones…</string>
-    <string name="mobile_update_up_to_date">MeeTube está actualizado</string>
+    <string name="mobile_update_up_to_date">TuneDAC está actualizado</string>
     <string name="mobile_update_version">Versión %1$s</string>
     <string name="mobile_update_check_failed_title">No se han podido buscar actualizaciones</string>
     <string name="mobile_update_check_failed_body">Comprueba la conexión y vuelve a intentarlo.</string>
     <string name="mobile_update_available_title">Actualización disponible</string>
-    <string name="mobile_update_app_version">MeeTube %1$s</string>
-    <string name="mobile_update_app_version_size">MeeTube %1$s · %2$s</string>
+    <string name="mobile_update_app_version">TuneDAC %1$s</string>
+    <string name="mobile_update_app_version_size">TuneDAC %1$s · %2$s</string>
     <string name="mobile_update_metered">Estás usando datos móviles.</string>
     <string name="mobile_update_whats_new_in">Novedades de la %1$s</string>
     <string name="mobile_update_release_notes">Notas completas de la versión</string>
@@ -493,32 +493,32 @@
     <string name="mobile_update_progress">%1$s de %2$s</string>
     <string name="mobile_update_cancel">Cancelar</string>
     <string name="mobile_update_download_failed_title">La descarga no ha terminado</string>
-    <string name="mobile_update_download_failed_body">Vuelve a intentarlo o descarga MeeTube %1$s desde GitHub.</string>
+    <string name="mobile_update_download_failed_body">Vuelve a intentarlo o descarga TuneDAC %1$s desde GitHub.</string>
     <string name="mobile_update_install_failed_title">No se ha podido abrir el instalador</string>
     <string name="mobile_update_github">Abrir GitHub</string>
     <string name="mobile_update_try_again">Volver a intentarlo</string>
     <string name="mobile_update_ready_title">Lista para instalar</string>
     <string name="mobile_update_install">Instalar</string>
-    <string name="mobile_update_permission_title">Permite que MeeTube instale actualizaciones</string>
+    <string name="mobile_update_permission_title">Permite que TuneDAC instale actualizaciones</string>
     <string name="mobile_update_permission_body">Android lo pregunta una sola vez. En la siguiente pantalla, activa «Permitir desde esta fuente» y vuelve: la actualización se instala al momento.</string>
     <string name="mobile_update_open_settings">Abrir ajustes</string>
     <string name="mobile_update_not_now">Ahora no</string>
     <string name="mobile_update_done">Listo</string>
     <string name="mobile_update_whats_new">Novedades</string>
-    <string name="mobile_update_updated">Actualizado a MeeTube %1$s</string>
+    <string name="mobile_update_updated">Actualizado a TuneDAC %1$s</string>
     <string name="mobile_update_downloaded">Actualización descargada</string>
     <string name="mobile_update_row_available">Actualización disponible</string>
     <string name="mobile_update_row_downloading">Descargando la actualización</string>
-    <string name="mobile_update_row_downloading_percent">MeeTube %1$s · %2$d%%</string>
+    <string name="mobile_update_row_downloading_percent">TuneDAC %1$s · %2$d%%</string>
     <string name="mobile_update_row_ready">Actualización lista para instalar</string>
     <string name="mobile_update_channel_name">Actualizaciones de la app</string>
-    <string name="mobile_update_channel_desc">Descarga de una actualización de MeeTube</string>
+    <string name="mobile_update_channel_desc">Descarga de una actualización de TuneDAC</string>
     <string name="mobile_theme">Tema</string>
     <string name="mobile_theme_system">Predeterminado del sistema</string>
     <string name="mobile_theme_light">Claro</string>
     <string name="mobile_theme_dark">Oscuro</string>
 
-    <string name="mobile_about_star">Dale una estrella a MeeTube en GitHub</string>
+    <string name="mobile_about_star">Dale una estrella a TuneDAC en GitHub</string>
     <string name="mobile_about_made_by">Hecho por %1$s</string>
     <string name="mobile_about_star_short">Estrella</string>
     <string name="mobile_about_share_short">Compartir</string>
@@ -527,7 +527,7 @@
     <string name="mobile_about_coffee_note"><![CDATA[<font color="#FF5F56">●</font> <font color="#FFBD2E">●</font> <font color="#27C93F">●</font><br><br><font color="#4ADE80">$</font> meetube --gracias<br><font color="#E6EDF3">&#160;&#160;anuncios: 0 | patrocinios: saltados</font><br><font color="#8B949E">// hecho a las 3am a base de café<br>// ¿recarga? totalmente opcional :)</font>]]></string>
     <string name="mobile_about_reporters">Quienes reportaron problemas</string>
     <string name="mobile_about_reporters_summary">Gracias a quienes reportaron problemas</string>
-    <string name="mobile_about_reporters_note">Gracias a todas las personas que abrieron un issue. Cada reporte e idea hizo mejor a MeeTube.</string>
+    <string name="mobile_about_reporters_note">Gracias a todas las personas que abrieron un issue. Cada reporte e idea hizo mejor a TuneDAC.</string>
     <string name="mobile_about_reporters_loading">Cargando desde GitHub…</string>
     <string name="mobile_about_reporters_failed">No se pudo cargar la lista desde GitHub. Revisa tu conexión y vuelve a abrir esta página.</string>
     <plurals name="mobile_about_reporters_count">
@@ -535,18 +535,18 @@
         <item quantity="other">%d issues</item>
     </plurals>
     <string name="mobile_about_contributors">Colaboradores</string>
-    <string name="mobile_about_contributors_summary">Quiénes ayudaron a crear MeeTube y qué hicieron</string>
+    <string name="mobile_about_contributors_summary">Quiénes ayudaron a crear TuneDAC y qué hicieron</string>
     <string name="mobile_about_contributors_code">Código y traducciones</string>
     <string name="mobile_about_contributors_built_on">Basado en</string>
     <string name="mobile_about_credit_zh_tw">Traducción al chino tradicional (#14)</string>
-    <string name="mobile_about_credit_smarttube">SmartTube: el reproductor y el backend de YouTube sobre los que funciona MeeTube</string>
-    <string name="mobile_about_credit_newtube">NewTube: la app para teléfonos de la que nació MeeTube</string>
+    <string name="mobile_about_credit_smarttube">SmartTube: el reproductor y el backend de YouTube sobre los que funciona TuneDAC</string>
+    <string name="mobile_about_credit_newtube">NewTube: la app para teléfonos de la que nació TuneDAC</string>
     <string name="mobile_about_credit_backdrop">Backdrop: la lente de vidrio líquido de las barras</string>
     <string name="mobile_about_credit_autoeq">AutoEq: los perfiles de corrección de auriculares</string>
     <string name="mobile_about_star_desc">Libre y de código abierto. Una estrella ayuda a que otros lo encuentren</string>
-    <string name="mobile_about_share">Compartir MeeTube</string>
+    <string name="mobile_about_share">Compartir TuneDAC</string>
     <string name="mobile_about_share_desc">Envía el enlace a quien le pueda gustar</string>
-    <string name="mobile_about_share_text">MeeTube, un cliente de YouTube para móviles basado en SmartTube: %1$s</string>
+    <string name="mobile_about_share_text">TuneDAC, un cliente de YouTube para móviles basado en SmartTube: %1$s</string>
     <string name="sabr_vod_option">Preferir SABR aunque haya enlaces (experimental; próximo vídeo)</string>
     <string name="sabr_vod_stopped">Se ha detenido la reproducción SABR experimental. Pulsa reproducir para reintentar o desactiva SABR en Ajustes.</string>
     <string name="mobile_next_in">A continuación en %1$d</string>

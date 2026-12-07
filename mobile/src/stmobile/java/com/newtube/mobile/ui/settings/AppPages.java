@@ -147,18 +147,18 @@ final class AppPages {
 
         // MEETUBE(app icon): the launcher may take a few seconds to redraw it.
         rows.add(Tiles.ofFirst(SettingsRow.<String>choice(context.getString(R.string.mobile_settings_app_icon))
-                .option(context.getString(R.string.mobile_app_icon_default), R.drawable.ic_meetube_mark_default,
+                .option(context.getString(R.string.mobile_app_icon_default), R.drawable.ic_tunedac_mark,
                         com.newtube.mobile.ui.common.AppIcon.DEFAULT)
-                .option(context.getString(R.string.mobile_app_icon_classic), R.drawable.ic_meetube_mark_classic,
+                .option(context.getString(R.string.mobile_app_icon_classic), R.drawable.ic_tunedac_mark,
                         com.newtube.mobile.ui.common.AppIcon.CLASSIC)
-                .option(context.getString(R.string.mobile_app_icon_fantasy), R.drawable.ic_meetube_mark_art,
+                .option(context.getString(R.string.mobile_app_icon_fantasy), R.drawable.ic_tunedac_mark,
                         com.newtube.mobile.ui.common.AppIcon.FANTASY)
-                .option(context.getString(R.string.mobile_app_icon_glass_heart), R.drawable.ic_meetube_mark_glass_heart,
+                .option(context.getString(R.string.mobile_app_icon_glass_heart), R.drawable.ic_tunedac_mark,
                         com.newtube.mobile.ui.common.AppIcon.GLASS_HEART)
-                .option(context.getString(R.string.mobile_app_icon_ruby), R.drawable.ic_meetube_mark_ruby, AppIcon.RUBY)
-                .option(context.getString(R.string.mobile_app_icon_play), R.drawable.ic_meetube_mark_play, AppIcon.PLAY)
-                .option(context.getString(R.string.mobile_app_icon_play_dark), R.drawable.ic_meetube_mark_play_dark, AppIcon.PLAY_DARK)
-                .option(context.getString(R.string.mobile_app_icon_blaze), R.drawable.ic_meetube_mark_blaze, AppIcon.BLAZE)
+                .option(context.getString(R.string.mobile_app_icon_ruby), R.drawable.ic_tunedac_mark, AppIcon.RUBY)
+                .option(context.getString(R.string.mobile_app_icon_play), R.drawable.ic_tunedac_mark, AppIcon.PLAY)
+                .option(context.getString(R.string.mobile_app_icon_play_dark), R.drawable.ic_tunedac_mark, AppIcon.PLAY_DARK)
+                .option(context.getString(R.string.mobile_app_icon_blaze), R.drawable.ic_tunedac_mark, AppIcon.BLAZE)
                 .option(context.getString(R.string.mobile_app_icon_red_crt), R.mipmap.app_icon_red_crt, AppIcon.RED_CRT)
                 .option(context.getString(R.string.mobile_app_icon_chrome), R.mipmap.app_icon_chrome, AppIcon.CHROME)
                 .option(context.getString(R.string.mobile_app_icon_pixel_play), R.mipmap.app_icon_pixel_play, AppIcon.PIXEL_PLAY)
@@ -681,7 +681,7 @@ final class AppPages {
                         }))));
         rows.add(SettingsRow.custom(context.getString(R.string.mobile_settings_brand_font), (parent, page) ->
                 com.newtube.mobile.ui.common.BrandLabel.preview(parent.getContext(), "meetube",
-                        NavTabs.brandLabel(context), R.drawable.ic_meetube_mark_default)));
+                        NavTabs.brandLabel(context), R.drawable.ic_tunedac_mark)));
         rows.add(SettingsRow.action(R.drawable.ic_settings_font, context.getString(R.string.mobile_settings_brand_font),
                 () -> com.newtube.mobile.ui.common.BrandLabel.fontName(context, "meetube"),
                 page -> page.showDialog(com.newtube.mobile.ui.common.BrandLabel.askFont(page.requireContext(),

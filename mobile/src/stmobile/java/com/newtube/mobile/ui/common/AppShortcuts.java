@@ -84,7 +84,7 @@ public final class AppShortcuts {
 
     private static ShortcutInfoCompat meetune(Context context) {
         return build(context, MEETUNE, R.string.meetune_name, IconCompat.createWithResource(context,
-                Build.VERSION.SDK_INT >= 26 ? R.mipmap.ic_meetune_shortcut : R.drawable.ic_meetune), 3);
+                Build.VERSION.SDK_INT >= 26 ? R.mipmap.ic_meetune_shortcut : R.drawable.ic_tunedac_mark), 3);
     }
 
     private static Intent intent(Context context, String target) {

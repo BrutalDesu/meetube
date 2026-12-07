@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TuneDAC "DAC Dial Play": crimson-and-gold rotary DAC dial with a sharp play mark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Matte dark housing -->
+    <path android:pathData="M54,3 A51,51 0 1,1 53.99,3 Z" android:fillColor="#111218" />
+
+    <!-- Outer bezel + gold hi-res arc -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2C303D"
+        android:strokeWidth="3"
+        android:pathData="M54,12 A42,42 0 1,1 53.99,12 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="4"
+        android:pathData="M24.7,82.2 A42,42 0 1,1 83.3,82.2">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="24"
+                android:startY="78"
+                android:endX="84"
+                android:endY="32"
+                android:startColor="#A8741D"
+                android:centerColor="#F5B841"
+                android:endColor="#FFD87A" />
+        </aapt:attr>
+    </path>
+
+    <!-- Recessed inner dial + rotary pip -->
+    <path android:pathData="M54,32.2 A21.8,21.8 0 1,1 53.99,32.2 Z" android:fillColor="#0E0F14" />
+    <path android:pathData="M66.2,40.4 A1.45,1.45 0 1,1 66.19,40.4 Z" android:fillColor="#F5B841" />
+
+    <!-- Sharp crimson-to-gold Play triangle -->
+    <path android:pathData="M46.5,43.8 Q46.5,41.2 48.9,42.5 L64.8,51.2 Q67.1,52.5 64.8,53.8 L48.9,62.5 Q46.5,63.8 46.5,61.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="46.5"
+                android:startY="42.2"
+                android:endX="66.5"
+                android:endY="57.0"
+                android:startColor="#FF2A3C"
+                android:centerColor="#FF5238"
+                android:endColor="#F5B841" />
+        </aapt:attr>
+    </path>
+</vector>

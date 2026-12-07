@@ -86,9 +86,59 @@ public final class AudioPathMonitor {
         if (format == null) {
             return;
         }
-        sSourceCodec = formatCodecLabel(format);
+        String codec = formatCodecLabel(format);
+        if (isPcmFormat(format)) {
+            // Media3 first reports the renderer's decoded PCM input. Do not replace a known
+            // upstream container codec/rate (Opus, AAC-LC, FLAC, ...) with generic PCM 48 kHz
+            // merely because decoded PCM reached AudioSink. A genuinely PCM-only stream still
+            // reports PCM when no upstream codec is known.
+            if (sSourceCodec.isEmpty() || isGenericPcmCodec(sSourceCodec)) {
+                sSourceCodec = codec;
+                sSourceRateHz = Math.max(0, format.sampleRate);
+                sSourceBitDepth = bitDepthOf(format.pcmEncoding);
+            }
+            notifyListeners();
+            return;
+        }
+        sSourceCodec = codec;
         sSourceRateHz = Math.max(0, format.sampleRate);
         sSourceBitDepth = bitDepthOf(format.pcmEncoding);
+        notifyListeners();
+    }
+
+    /**
+     * Refresh source metadata from Media3's actually selected audio track. Tracks/Format retains
+     * the container codec and source sample rate even when the sink receives decoded PCM 16-bit /
+     * PCM float at the HAL rate. Called on every tracks change; explicit renderer format events
+     * continue to refine the same selected track.
+     */
+    public static void onTracksChanged(@Nullable androidx.media3.common.Tracks tracks) {
+        if (tracks == null) {
+            return;
+        }
+        Format selectedAudio = null;
+        for (androidx.media3.common.Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_AUDIO) {
+                continue;
+            }
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSelected(i)) {
+                    continue;
+                }
+                selectedAudio = group.getTrackFormat(i);
+                break;
+            }
+            if (selectedAudio != null) {
+                break;
+            }
+        }
+        if (selectedAudio == null) {
+            return;
+        }
+        String codec = formatCodecLabel(selectedAudio);
+        sSourceCodec = codec;
+        sSourceRateHz = Math.max(0, selectedAudio.sampleRate);
+        sSourceBitDepth = bitDepthOf(selectedAudio.pcmEncoding);
         notifyListeners();
     }
 
@@ -110,6 +160,10 @@ public final class AudioPathMonitor {
         if (sRustEngineActive && !sBitPerfect) {
             String codec = !sAddonOverrideCodec.isEmpty() ? sAddonOverrideCodec
                     : (!sRustDeckCodec.isEmpty() ? sRustDeckCodec : sSourceCodec);
+            // Decoded-PCM sink reports never erase a known upstream Opus/AAC-LC/FLAC/... label.
+            if (isGenericPcmCodec(codec) && !sSourceCodec.isEmpty() && !isGenericPcmCodec(sSourceCodec)) {
+                codec = sSourceCodec;
+            }
             int rateHz = sRustDeckRateHz > 0 ? sRustDeckRateHz
                     : (sAddonOverrideRateHz > 0 ? sAddonOverrideRateHz : sRustOutputRateHz);
             int bitDepth = sRustDeckBits > 0 ? sRustDeckBits : sAddonOverrideBitDepth;
@@ -135,6 +189,10 @@ public final class AudioPathMonitor {
             return rust.toString();
         }
         String codec = !sAddonOverrideCodec.isEmpty() ? sAddonOverrideCodec : sSourceCodec;
+        if (isGenericPcmCodec(codec)) {
+            // Never let the sink's PCM encoding hide the selected container's real codec.
+            codec = !sSourceCodec.isEmpty() ? sSourceCodec : codec;
+        }
         int rateHz = sSinkRateHz > 0 ? sSinkRateHz
                 : (sSourceRateHz > 0 ? sSourceRateHz : sAddonOverrideRateHz);
         int bitDepth = sSinkEncoding != C.ENCODING_INVALID
@@ -179,7 +237,14 @@ public final class AudioPathMonitor {
         return String.format(Locale.US, "%.1f kHz", rateHz / 1000.0);
     }
 
-    private static String formatCodecLabel(Format format) {
+    /** Real upstream container/source codec currently selected, or empty. */
+    public static String sourceCodec() {
+        return sSourceCodec;
+    }
+
+    /** Real upstream container/source codec, never inferred from decoded PCM at the sink. */
+    public static String formatCodecLabel(@Nullable Format format) {
+        if (format == null) return "PCM";
         String mime = format.sampleMimeType != null ? format.sampleMimeType : format.containerMimeType;
         if (mime == null) return "PCM";
         switch (mime) {
@@ -187,7 +252,7 @@ public final class AudioPathMonitor {
             case MimeTypes.AUDIO_ALAC: return "ALAC";
             case MimeTypes.AUDIO_OPUS: return "Opus";
             case MimeTypes.AUDIO_AAC:
-            case MimeTypes.AUDIO_MP4: return "AAC";
+            case MimeTypes.AUDIO_MP4: return aacCodecLabel(format);
             case MimeTypes.AUDIO_MPEG: return "MP3";
             case MimeTypes.AUDIO_VORBIS: return "Vorbis";
             case MimeTypes.AUDIO_E_AC3:
@@ -201,6 +266,34 @@ public final class AudioPathMonitor {
                 int slash = mime.indexOf('/');
                 return (slash >= 0 ? mime.substring(slash + 1) : mime).toUpperCase(Locale.US);
         }
+    }
+
+    private static String aacCodecLabel(Format format) {
+        String codecs = format.codecs == null ? "" : format.codecs.toLowerCase(Locale.US);
+        String id = format.id == null ? "" : format.id;
+        if (codecs.contains("mp4a.40.5") || codecs.contains("mp4a.40.29")) return "AAC-HE SBR";
+        if (id.equals("139") || id.startsWith("139-") || id.equals("599") || id.startsWith("599-")) return "AAC-HE SBR";
+        if (codecs.contains("mp4a.40.2")) return "AAC-LC";
+        if (id.equals("140") || id.startsWith("140-") || id.equals("141") || id.startsWith("141-")) return "AAC-LC";
+        if (codecs.contains("mp4a.40.1")) return "AAC-Main";
+        // YouTube's MP4A AAC streams default to AAC-LC; don't infer HE-AAC merely from a low
+        // source rate when profile markers are absent.
+        return codecs.startsWith("mp4a") || codecs.isEmpty() ? "AAC-LC" : "AAC";
+    }
+
+    private static boolean isPcmFormat(Format format) {
+        String mime = format.sampleMimeType != null ? format.sampleMimeType : format.containerMimeType;
+        return MimeTypes.AUDIO_RAW.equals(mime);
+    }
+
+    private static boolean isGenericPcmCodec(@Nullable String codec) {
+        if (codec == null || codec.isEmpty()) return true;
+        String normalized = codec.trim().toUpperCase(Locale.US);
+        return normalized.equals("PCM")
+                || normalized.startsWith("PCM ")
+                || normalized.startsWith("PCM·")
+                || normalized.startsWith("PCM ·")
+                || normalized.equals("RAW");
     }
 
     private static int bitDepthOf(int pcmEncoding) {

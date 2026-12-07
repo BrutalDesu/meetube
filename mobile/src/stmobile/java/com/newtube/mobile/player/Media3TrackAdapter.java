@@ -4,6 +4,7 @@ import android.text.TextUtils;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
@@ -152,19 +153,24 @@ public class Media3TrackAdapter {
             applyOriginalAudioDefault();
         }
         preferPremiumAac(tracks);
-        if (mLockTopMusicAudio && mTargets[FormatItem.TYPE_AUDIO] == null) {
+        if (mLockTopMusicAudio && !hasExplicitAudioPick(mTargets[FormatItem.TYPE_AUDIO])) {
             pinHighestMusicAudioTrack(tracks);
         }
     }
 
-    /** Prevents AdaptiveTrackSelection from downgrading music tracks to 50-70 kbps mid-song when High quality is active. */
+    /**
+     * Pin the best eligible music audio. Prefer clean Opus 251 (48 kHz) / AAC-LC 140/141
+     * (44.1 kHz); ultra-low HE-AAC SBR itags 139/599 are last-resort only. They are deprioritized
+     * (not removed), unless the user explicitly chose Low/Data-Saver (maxAudioBitrate <= 72 kbps).
+     * Any user pick bypasses this default at the caller. Bitrate still breaks ties inside a codec
+     * class, original/untranslated wins next, and caps only exclude tracks that exceed them.
+     */
     private void pinHighestMusicAudioTrack(Tracks tracks) {
         int maxCap = mTrackSelector.getParameters().maxAudioBitrate;
-        if (maxCap != Integer.MAX_VALUE) {
-            return;
-        }
+        boolean allowHeAacSbr = maxCap > 0 && maxCap <= 72_000;
         TrackLocation best = null;
         int bestBitrate = -1;
+        int bestQuality = Integer.MIN_VALUE;
         boolean bestOrig = false;
         for (Tracks.Group group : tracks.getGroups()) {
             if (group.getType() != C.TRACK_TYPE_AUDIO) continue;
@@ -174,19 +180,70 @@ public class Media3TrackAdapter {
                 String label = Media3FormatConverter.pickLanguage(fmt);
                 int kind = audioKind(label, fmt);
                 if (kind < 0) continue; // never pin descriptive/secondary tracks
-                boolean orig = isOriginalAudio(fmt);
                 int br = fmt.bitrate > 0 ? fmt.bitrate : 0;
-                if (best == null || (orig && !bestOrig) || (orig == bestOrig && br > bestBitrate)) {
+                if (maxCap != Integer.MAX_VALUE && br > maxCap) continue;
+                boolean orig = isOriginalAudio(fmt);
+                int quality = audioQualityRank(fmt, allowHeAacSbr);
+                if (best == null
+                        || quality > bestQuality
+                        || (quality == bestQuality && orig && !bestOrig)
+                        || (quality == bestQuality && orig == bestOrig && br > bestBitrate)) {
                     best = new TrackLocation(group, i);
                     bestBitrate = br;
                     bestOrig = orig;
+                    bestQuality = quality;
                 }
             }
         }
-        if (best != null && bestBitrate > 0) {
+        if (best != null) {
+            // Remove a prior auto-pin (setMaxAudioBitrate can re-run on an already-pinned source).
             mTrackSelector.setParameters(mTrackSelector.buildUponParameters()
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                     .setOverrideForType(new TrackSelectionOverride(best.group.getMediaTrackGroup(), best.trackIndex)));
         }
+    }
+
+    /** A concrete restored track pick wins; auto presets and null mean "choose best quality". */
+    private static boolean hasExplicitAudioPick(@Nullable FormatItem target) {
+        return target != null && !target.equals(FormatItem.NO_AUDIO) && !isAutoTarget(target);
+    }
+
+    /** Codec/itag quality class. Higher wins; HE-AAC SBR is always last-resort unless Low. */
+    static int audioQualityRank(androidx.media3.common.Format fmt, boolean allowHeAacSbr) {
+        String id = fmt.id == null ? "" : fmt.id;
+        String mime = fmt.sampleMimeType == null ? "" : fmt.sampleMimeType;
+        String codecs = fmt.codecs == null ? "" : fmt.codecs.toLowerCase(java.util.Locale.US);
+        boolean opus = MimeTypes.AUDIO_OPUS.equals(mime) || codecs.contains("opus");
+        boolean aac = MimeTypes.AUDIO_AAC.equals(mime) || MimeTypes.AUDIO_MP4.equals(mime)
+                || codecs.startsWith("mp4a");
+        boolean aacLc = codecs.contains("mp4a.40.2")
+                || idMatchesTag(id, "140") || idMatchesTag(id, "141");
+        if (isHeAacSbr(fmt)) return allowHeAacSbr ? 30 : 5;
+        if (opus) {
+            if (idMatchesTag(id, "251")) return 100;
+            if (idMatchesTag(id, "250")) return 92;
+            if (idMatchesTag(id, "249")) return 84;
+            return 76;
+        }
+        if (aacLc) {
+            if (idMatchesTag(id, "141")) return 98;
+            if (idMatchesTag(id, "140")) return 92;
+            return 86;
+        }
+        if (aac) return 50;
+        return 60;
+    }
+
+    /** Ultra-low-bitrate HE-AAC SBR: YouTube itags 139/599, codecs mp4a.40.5 / mp4a.40.29. */
+    static boolean isHeAacSbr(androidx.media3.common.Format fmt) {
+        String id = fmt.id == null ? "" : fmt.id;
+        String codecs = fmt.codecs == null ? "" : fmt.codecs.toLowerCase(java.util.Locale.US);
+        return idMatchesTag(id, "139") || idMatchesTag(id, "599")
+                || codecs.contains("mp4a.40.5") || codecs.contains("mp4a.40.29");
+    }
+
+    private static boolean idMatchesTag(String id, String tag) {
+        return id.equals(tag) || id.startsWith(tag + "-");
     }
 
     /**

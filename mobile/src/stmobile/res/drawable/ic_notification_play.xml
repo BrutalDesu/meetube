@@ -1,12 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Monochrome white small icon for the background-playback media notification.
-     Notification small icons must be white-on-transparent; a simple play glyph. -->
+<!-- TuneDAC monochrome adaptive icon layer (Android 13+ Material You), inside 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Precision 270 deg rotary dial arc -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M8,5v14l11,-7z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.0"
+        android:pathData="M34.91,73.09 A27,27 0 1,1 73.09,73.09" />
+
+    <!-- Subtle inner dial contour -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#99FFFFFF"
+        android:strokeWidth="1.2"
+        android:pathData="M54,32.2 A21.8,21.8 0 1,1 53.99,32.2 Z" />
+
+    <!-- Solid rounded Play triangle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M46.5,43.8 Q46.5,41.2 48.9,42.5 L64.8,51.2 Q67.1,52.5 64.8,53.8 L48.9,62.5 Q46.5,63.8 46.5,61.2 Z" />
 </vector>

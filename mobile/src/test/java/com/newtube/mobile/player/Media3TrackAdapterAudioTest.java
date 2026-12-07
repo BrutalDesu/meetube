@@ -230,6 +230,102 @@ public class Media3TrackAdapterAudioTest {
     }
 
     @Test
+    public void musicSelectionPrefersOpus251OverUltraLowHeAacSbr139And599() {
+        adapter.setLockTopMusicAudio(true);
+        adapter.setMaxAudioBitrate(Integer.MAX_VALUE);
+        TrackGroup group = new TrackGroup(
+                audio("139", "mp4a.40.5", 48_000, "en (original)", C.ROLE_FLAG_MAIN),
+                audio("599", "mp4a.40.5", 30_000, "en (original)", C.ROLE_FLAG_MAIN),
+                audio("251", "opus", 130_000, "en (original)", C.ROLE_FLAG_MAIN));
+        adapter.onTracksChanged(new Tracks(ImmutableList.of(group(group))));
+
+        assertEquals("251", audioOverride()[1]);
+    }
+
+    @Test
+    public void musicSelectionPrefersAacLc140And141OverHeAacSbrWhenNoOpus() {
+        adapter.setLockTopMusicAudio(true);
+        adapter.setMaxAudioBitrate(Integer.MAX_VALUE);
+        TrackGroup group = new TrackGroup(
+                audio("139", "mp4a.40.5", 48_000, "en (original)", C.ROLE_FLAG_MAIN),
+                audio("599", "mp4a.40.5", 30_000, "en (original)", C.ROLE_FLAG_MAIN),
+                audio("140", "mp4a.40.2", 128_000, "en (original)", C.ROLE_FLAG_MAIN));
+        adapter.onTracksChanged(new Tracks(ImmutableList.of(group(group))));
+        assertEquals("140", audioOverride()[1]);
+
+        TrackGroup premium = new TrackGroup(
+                audio("139", "mp4a.40.5", 48_000, "en (original)", C.ROLE_FLAG_MAIN),
+                audio("599", "mp4a.40.5", 30_000, "en (original)", C.ROLE_FLAG_MAIN),
+                audio("141", "mp4a.40.2", 256_000, "en (original)", C.ROLE_FLAG_MAIN));
+        adapter.onSourceChanged();
+        adapter.setLockTopMusicAudio(true);
+        adapter.setMaxAudioBitrate(Integer.MAX_VALUE);
+        adapter.onTracksChanged(new Tracks(ImmutableList.of(group(premium))));
+        assertEquals("141", audioOverride()[1]);
+    }
+
+    @Test
+    public void heAacSbrIsDeprioritizedButNotRemovedWhenItIsTheOnlyAudio() {
+        adapter.setLockTopMusicAudio(true);
+        adapter.setMaxAudioBitrate(Integer.MAX_VALUE);
+        TrackGroup group = new TrackGroup(
+                audio("599", "mp4a.40.5", 30_000, "en (original)", C.ROLE_FLAG_MAIN),
+                audio("139", "mp4a.40.5", 48_000, "en (original)", C.ROLE_FLAG_MAIN));
+        adapter.onTracksChanged(new Tracks(ImmutableList.of(group(group))));
+
+        // Between two HE-AAC variants, bitrate breaks the tie; neither is needed when Opus/AAC-LC
+        // exists, and neither is discarded when it is all YouTube serves.
+        assertEquals("139", audioOverride()[1]);
+        assertTrue(Media3TrackAdapter.isHeAacSbr(group.getFormat(0)));
+    }
+
+    @Test
+    public void heAacSbrIsAllowedWhenUserChoosesLowDataSaver() {
+        androidx.media3.common.Format heAac =
+                audio("139", "mp4a.40.5", 48_000, "en (original)", C.ROLE_FLAG_MAIN);
+        androidx.media3.common.Format opus =
+                audio("251", "opus", 130_000, "en (original)", C.ROLE_FLAG_MAIN);
+        int lowRank = Media3TrackAdapter.audioQualityRank(heAac, true);
+        int highRank = Media3TrackAdapter.audioQualityRank(heAac, false);
+        assertTrue(lowRank > highRank);
+        assertTrue(lowRank < Media3TrackAdapter.audioQualityRank(opus, true));
+
+        adapter.setLockTopMusicAudio(true);
+        adapter.setMaxAudioBitrate(72_000); // MeeTune STREAM_LOW
+        TrackGroup group = new TrackGroup(heAac); // 251 cannot fit Low's cap; 139 can
+        adapter.onTracksChanged(new Tracks(ImmutableList.of(group(group))));
+        assertEquals("139", audioOverride()[1]);
+    }
+
+    @Test
+    public void restoredAutoTargetDoesNotBlockDefaultQualitySteering() {
+        adapter.selectFormat(FormatItem.AUDIO_51_AC3); // what VideoStateController.restoreAudioFormat applies
+        adapter.setLockTopMusicAudio(true);
+        adapter.setMaxAudioBitrate(Integer.MAX_VALUE);
+        TrackGroup group = new TrackGroup(
+                audio("139", "mp4a.40.5", 48_000, "en (original)", C.ROLE_FLAG_MAIN),
+                audio("251", "opus", 130_000, "en (original)", C.ROLE_FLAG_MAIN));
+        adapter.onTracksChanged(new Tracks(ImmutableList.of(group(group))));
+
+        assertEquals("251", audioOverride()[1]);
+    }
+
+    @Test
+    public void explicitUserPickStillWinsOverDefaultQualitySteering() {
+        adapter.setLockTopMusicAudio(true);
+        adapter.setMaxAudioBitrate(Integer.MAX_VALUE);
+        TrackGroup group = new TrackGroup(
+                audio("139", "mp4a.40.5", 48_000, "en (original)", C.ROLE_FLAG_MAIN),
+                audio("251", "opus", 130_000, "en (original)", C.ROLE_FLAG_MAIN));
+        Tracks tracks = new Tracks(ImmutableList.of(group(group)));
+        adapter.onTracksChanged(tracks);
+
+        adapter.selectFormat(stored(group.getFormat(0)));
+        adapter.onTracksChanged(tracks);
+        assertEquals("139", audioOverride()[1]);
+    }
+
+    @Test
     public void primaryLanguageSubtagComparison() {
         assertTrue(Media3TrackAdapter.audioLanguageEquals("en", "en-US"));
         assertTrue(Media3TrackAdapter.audioLanguageEquals("en-GB (dubbed)", "EN (original)"));

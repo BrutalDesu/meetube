@@ -31,7 +31,7 @@
         <!-- MEETUBE(launch): the system splash shows the launch animation's first frame, still, from
              the tap; the animation itself plays in-app over Home (LaunchSplash), since vivo's splash
              never animates. The same on every phone and for every app icon. -->
-        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31">@drawable/splash_play_still</item>
+        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31">@drawable/splash_tunedac</item>
         <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/mobile_color_background</item>
         <item name="android:windowSplashScreenAnimationDuration" tools:targetApi="31">0</item>
         <!-- MEETUBE(loader): every circular spinner is the loader picked in Settings > Customization

@@ -43,7 +43,7 @@ import okhttp3.ResponseBody;
  * float32 + Symphonia lossless/compressed decoders) for MeeTune audio-only playback, DJ Auto-Mix,
  * and unified 64-bit audiophile DSP processing.
  */
-public final class RustAudioEngine {
+public final class RustAudioEngine implements RustFeederAudioSink.FeederEngine {
     private static final String TAG = "RustAudioEngine";
     private static final long ACTIVE_POLL_MS = 100L;
     private static final long IDLE_POLL_MS = 250L;

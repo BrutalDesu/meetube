@@ -60,7 +60,7 @@ import okhttp3.ResponseBody;
 public final class Lyrics {
     private static final String LRCLIB = "https://lrclib.net/api/search?track_name=";
     private static final String LRCLIB_GET = "https://lrclib.net/api/get?track_name=";
-    static final String AGENT = "MeeTube (https://github.com/yashoncode/meetube)";
+    static final String AGENT = "TuneDAC (https://github.com/BrutalDesu/meetube)";
     /** How far a recording's length may be from the video's for its timing to be this video's. */
     static final int SAME_LENGTH_S = 3;
     /** Fewer lines than this is a vandalised or stub entry ("probe"), not lyrics. */

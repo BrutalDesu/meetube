@@ -949,7 +949,7 @@
              with MeeTune's icon: it plays only music. -->
         <service
             android:name="com.newtube.mobile.car.CarMediaService"
-            android:icon="@drawable/ic_meetune"
+            android:icon="@drawable/ic_tunedac_mark"
             android:label="@string/meetune_name"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">

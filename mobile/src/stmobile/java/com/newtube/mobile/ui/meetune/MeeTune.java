@@ -1567,10 +1567,15 @@ public final class MeeTune {
         prefs(context).edit().putBoolean("brand_name", on).apply();
     }
 
-    /** The name beside the heart, up to 10 characters (Customization); unset, "MeeTune". */
+    /** The name beside the heart, up to 10 characters (Customization); unset, TuneDAC Music. */
     static String brandLabel(Context context) {
-        return com.newtube.mobile.ui.common.BrandLabel.or(prefs(context).getString("brand_label", null),
-                context.getString(R.string.meetune_name));
+        String fallback = context.getString(R.string.meetune_name);
+        String saved = prefs(context).getString("brand_label", null); // saved key retained
+        String trimmed = saved == null ? "" : saved.trim();
+        if ("MeeTube".equals(trimmed) || "MeeTune".equals(trimmed)) {
+            return fallback;
+        }
+        return com.newtube.mobile.ui.common.BrandLabel.or(saved, fallback);
     }
 
     static void setBrandLabel(Context context, String label) {

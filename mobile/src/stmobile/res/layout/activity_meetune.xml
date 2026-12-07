@@ -222,7 +222,7 @@
                     android:layout_height="22dp"
                     android:layout_marginEnd="8dp"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/ic_meetune" />
+                    android:src="@drawable/ic_tunedac_mark" />
 
                 <TextView
                     android:id="@+id/meetune_brand_name"
@@ -383,7 +383,7 @@
                 android:layout_width="22dp"
                 android:layout_height="22dp"
                 android:contentDescription="@null"
-                android:src="@drawable/ic_meetube_mark_default" />
+                android:src="@drawable/ic_tunedac_mark" />
 
             <TextView
                 android:layout_width="wrap_content"

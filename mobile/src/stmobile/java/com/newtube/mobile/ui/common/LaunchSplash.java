@@ -46,13 +46,8 @@ public final class LaunchSplash {
     }
 
     private static int drawable(int style) {
-        switch (style) {
-            case GLASS_SHADOW: return R.drawable.avd_splash_shadow;
-            case TRACE: return R.drawable.avd_splash_trace;
-            case PILL: return R.drawable.avd_splash_pill;
-            case RIPPLE: return R.drawable.avd_splash_ripple;
-            default: return R.drawable.avd_splash_glass;
-        }
+        // Keep saved launch-style preferences readable, but every style renders TuneDAC artwork.
+        return R.drawable.splash_tunedac;
     }
 
     public static void play(Activity activity) {

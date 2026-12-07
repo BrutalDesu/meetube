@@ -49,17 +49,16 @@ public final class AppIcon {
     public static final String VICE_CITY = "ViceCity";
     private static final String[] ICONS = {DEFAULT, CLASSIC, FANTASY, GLASS_HEART, RUBY, PLAY, PLAY_DARK, BLAZE,
             RED_CRT, CHROME, PIXEL_PLAY, STARRY_NIGHT, VICE_CITY};
-    // Per icon, in ICONS' order: launcher icon, brand-pill mark.
-    private static final int[] LAUNCHERS = {R.mipmap.app_icon, R.mipmap.app_icon_classic, R.mipmap.app_icon_fantasy,
-            R.mipmap.app_icon_glass_heart, R.mipmap.app_icon_ruby, R.mipmap.app_icon_play,
-            R.mipmap.app_icon_play_dark, R.mipmap.app_icon_blaze, R.mipmap.app_icon_red_crt,
-            R.mipmap.app_icon_chrome, R.mipmap.app_icon_pixel_play, R.mipmap.app_icon_starry_night,
-            R.mipmap.app_icon_gta_vi};
-    private static final int[] MARKS = {R.drawable.ic_meetube_mark_default, R.drawable.ic_meetube_mark_classic,
-            R.drawable.ic_meetube_mark_art, R.drawable.ic_meetube_mark_glass_heart, R.drawable.ic_meetube_mark_ruby,
-            R.drawable.ic_meetube_mark_play, R.drawable.ic_meetube_mark_play_dark, R.drawable.ic_meetube_mark_blaze,
-            R.drawable.ic_meetube_mark_red_crt, R.drawable.ic_meetube_mark_chrome, R.drawable.ic_meetube_mark_pixel_play,
-            R.drawable.ic_meetube_mark_starry_night, R.drawable.ic_meetube_mark_gta_vi};
+    // Per icon, in ICONS' order. Saved picks remain intact; every themed legacy mark/preview now
+    // renders the same TuneDAC DAC Dial Play artwork. Alias names are not renamed.
+    private static final int[] LAUNCHERS = {R.mipmap.app_icon, R.mipmap.app_icon, R.mipmap.app_icon,
+            R.mipmap.app_icon, R.mipmap.app_icon, R.mipmap.app_icon, R.mipmap.app_icon, R.mipmap.app_icon,
+            R.mipmap.app_icon, R.mipmap.app_icon, R.mipmap.app_icon, R.mipmap.app_icon, R.mipmap.app_icon};
+    private static final int[] MARKS = {R.drawable.ic_tunedac_mark, R.drawable.ic_tunedac_mark,
+            R.drawable.ic_tunedac_mark, R.drawable.ic_tunedac_mark, R.drawable.ic_tunedac_mark,
+            R.drawable.ic_tunedac_mark, R.drawable.ic_tunedac_mark, R.drawable.ic_tunedac_mark,
+            R.drawable.ic_tunedac_mark, R.drawable.ic_tunedac_mark, R.drawable.ic_tunedac_mark,
+            R.drawable.ic_tunedac_mark, R.drawable.ic_tunedac_mark};
     /**
      * Icon backgrounds, as alias suffixes; "" is Black, the default. Only the first {@link #PLAIN} icons
      * float on a background (each has an alias per background, e.g. RubyWhite); the rest are full pictures.
@@ -114,18 +113,10 @@ public final class AppIcon {
         return index(current(context)) < PLAIN;
     }
 
-    /** The picked icon as a launcher (adaptive) icon. */
+    /** The picked icon as a launcher (adaptive) icon. Every legacy themed pick renders TuneDAC. */
     @DrawableRes
     public static int launcherIcon(Context context) {
-        String alias = currentAlias(context);
-        String bg = alias.substring(base(alias).length());
-        int base = launcherIcon(base(alias));
-        if (bg.isEmpty()) {
-            return base;
-        }
-        Context app = context.getApplicationContext();
-        return app.getResources().getIdentifier(app.getResources().getResourceEntryName(base) + "_"
-                + bg.toLowerCase(java.util.Locale.ROOT), "mipmap", app.getPackageName());
+        return R.mipmap.app_icon;
     }
 
     @DrawableRes

@@ -740,6 +740,7 @@ pub struct ParametricEqProcessor {
     sample_rate: f64,
     channels: usize,
     bands: Vec<SmoothedBandState>,
+    last_profile: ParametricEqProfile,
     target_preamp_lin: f64,
     cur_preamp_lin: f64,
     target_bypass_wet: f64,
@@ -761,6 +762,7 @@ impl ParametricEqProcessor {
             sample_rate: sr,
             channels: ch,
             bands: Vec::new(),
+            last_profile: ParametricEqProfile::default(),
             target_preamp_lin: 1.0,
             cur_preamp_lin: 1.0,
             target_bypass_wet: 1.0,
@@ -798,6 +800,11 @@ impl ParametricEqProcessor {
                 };
                 b.coeffs = BiquadCoeffs::compute(&spec, sr);
             }
+            // Auto-Preamp is computed against the actual render rate, not merely against the
+            // previously configured rate. Biquad re-computation alone would otherwise leave a
+            // source-rate (e.g. 22.05/44.1 kHz) headroom value on a 48 kHz HAL output.
+            let preamp_db = self.last_profile.effective_preamp_db(sr);
+            self.target_preamp_lin = 10.0f64.powf(preamp_db / 20.0);
         }
     }
 
@@ -877,6 +884,9 @@ impl ParametricEqProcessor {
         if self.bands.len() > count {
             self.bands.truncate(count);
         }
+        let mut stored_profile = profile.clone();
+        stored_profile.bands.truncate(MAX_BANDS);
+        self.last_profile = stored_profile;
         for i in 0..count {
             let spec = &profile.bands[i];
             if i < self.bands.len() {
@@ -1074,5 +1084,28 @@ impl ParametricEqProcessor {
         }
         self.scratch_f64 = buf;
         frames * ch * 2
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_preamp_recomputes_when_actual_output_rate_changes() {
+        let mut profile = ParametricEqProfile::default();
+        profile.auto_preamp = true;
+        profile.bypassed = false;
+        profile.bands = vec![BandSpec::new(true, FilterType::Peaking, 1_000.0, 12.0, 2.0)];
+
+        let mut proc = ParametricEqProcessor::new(22_050, 2);
+        proc.apply_profile(&profile);
+        let source_rate_preamp = proc.target_preamp_lin;
+        proc.configure(48_000, 2);
+        let output_rate_preamp = proc.target_preamp_lin;
+
+        let expected = 10.0f64.powf(profile.effective_preamp_db(48_000.0) / 20.0);
+        assert!((output_rate_preamp - expected).abs() < 1e-9);
+        assert!((output_rate_preamp - source_rate_preamp).abs() > 1e-6);
     }
 }

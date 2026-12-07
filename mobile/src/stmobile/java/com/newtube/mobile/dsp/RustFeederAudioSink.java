@@ -19,15 +19,40 @@ import java.nio.ByteBuffer;
  * YouTube video playback and API 34+ USB Bit-Perfect mode to Android {@code AudioTrack}.
  */
 public final class RustFeederAudioSink extends ForwardingAudioSink {
+    private static final int DEFAULT_SAMPLE_RATE = 48_000;
+    private static final int DEFAULT_CHANNELS = 2;
+
+    /**
+     * The slice of {@link RustAudioEngine} this sink drives. Kept as an interface so track-switch,
+     * seek-after-flush and PCM-format regressions can run without a native deck; production always
+     * uses the process-wide {@link RustAudioEngine#get()}.
+     */
+    interface FeederEngine {
+        int getActiveDeck();
+        boolean isDirectActive();
+        void setFeederDeckActive(int deck, boolean active);
+        void openPcmFeeder(int deck, int sampleRate, int channels, long durationMs, boolean autoPlay);
+        int pushPcm(int deck, ByteBuffer buffer, int channels, boolean isFloat);
+        void flushPcmFeeder(int deck, long newPosMs);
+        void setPcmEos(int deck, boolean eos);
+        boolean isDeckEnded(int deck);
+        long deckBufferedMs(int deck);
+        int deckFreeFrames(int deck);
+        void setDeckPlaying(int deck, boolean playing);
+        void setMasterPlaying(boolean playing);
+    }
+
     private final Context mContext;
     private final int mConfiguredDeck;
+    private final FeederEngine mEngine;
+    private final boolean mForceInterceptForTest;
     private volatile int mResolvedDeck;
     private volatile boolean mMusicMode;
     private volatile boolean mHasVideoTrack;
     private volatile long mExpectedDurationMs;
     private volatile boolean mFeedingRust;
-    private int mSampleRate = 48_000;
-    private int mChannels = 2;
+    private int mSampleRate = DEFAULT_SAMPLE_RATE;
+    private int mChannels = DEFAULT_CHANNELS;
     private boolean mIsFloat = true;
     private long mFramesFed;
     private long mBaseAnchorUs;
@@ -39,9 +64,16 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     private PlaybackParameters mPlaybackParams = PlaybackParameters.DEFAULT;
 
     public RustFeederAudioSink(@NonNull Context context, @NonNull AudioSink delegate, int targetDeck) {
+        this(context, delegate, targetDeck, RustAudioEngine.get(), false);
+    }
+
+    RustFeederAudioSink(@NonNull Context context, @NonNull AudioSink delegate, int targetDeck,
+            @NonNull FeederEngine engine, boolean forceInterceptForTest) {
         super(delegate);
         mContext = context.getApplicationContext();
         mConfiguredDeck = targetDeck;
+        mEngine = engine;
+        mForceInterceptForTest = forceInterceptForTest;
         mResolvedDeck = targetDeck < 0 ? 0 : (targetDeck & 1);
     }
 
@@ -52,12 +84,15 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     }
 
     private boolean canIntercept() {
+        if (mForceInterceptForTest) {
+            return true;
+        }
         return mMusicMode
                 && !mHasVideoTrack
                 && RustAudioEngine.isEngineSupported()
                 && com.newtube.mobile.ui.meetune.MeeTune.rustAudioEngine(mContext)
                 && !com.newtube.mobile.ui.meetune.MeeTuneBitPerfect.isEnabled(mContext)
-                && !RustAudioEngine.get().isDirectActive();
+                && !mEngine.isDirectActive();
     }
 
     @Override
@@ -67,24 +102,33 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
         boolean intercept = canIntercept()
                 && (inputFormat.pcmEncoding == C.ENCODING_PCM_FLOAT
                 || inputFormat.pcmEncoding == C.ENCODING_PCM_16BIT);
+        boolean wasFeedingRust = mFeedingRust;
         mFeedingRust = intercept;
         if (intercept) {
-            mResolvedDeck = mConfiguredDeck < 0 ? RustAudioEngine.get().getActiveDeck() : (mConfiguredDeck & 1);
-            mSampleRate = Math.max(8_000, inputFormat.sampleRate);
-            mChannels = Math.max(1, inputFormat.channelCount);
+            mResolvedDeck = mConfiguredDeck < 0 ? mEngine.getActiveDeck() : (mConfiguredDeck & 1);
+            // Media3 reports the decoded PCM output rate/channel count. A container's 22.05/44.1 kHz
+            // source header is not substituted here; re-init cleanly whenever any stream parameter
+            // (rate, width, PCM_16BIT/PCM_FLOAT, or track) changes. Unknown NO_VALUE fields keep a
+            // sane PCM default instead of accidentally clamping to 8 kHz / mono.
+            mSampleRate = inputFormat.sampleRate > 0 ? inputFormat.sampleRate : DEFAULT_SAMPLE_RATE;
+            mChannels = inputFormat.channelCount > 0 ? inputFormat.channelCount : DEFAULT_CHANNELS;
             mIsFloat = inputFormat.pcmEncoding == C.ENCODING_PCM_FLOAT;
             mFramesFed = 0;
             mBaseAnchorUs = 0;
             mNeedAnchorSync = true;
             mFlushAnchorPending = false;
             mEosSent = false;
-            RustAudioEngine.get().setFeederDeckActive(mResolvedDeck, true);
-            RustAudioEngine.get().openPcmFeeder(
+            mEngine.setFeederDeckActive(mResolvedDeck, true);
+            mEngine.openPcmFeeder(
                     mResolvedDeck, mSampleRate, mChannels, mExpectedDurationMs,
-                    mConfiguredDeck < 0 || mResolvedDeck == RustAudioEngine.get().getActiveDeck());
+                    mConfiguredDeck < 0 || mResolvedDeck == mEngine.getActiveDeck());
             return;
         }
-        RustAudioEngine.get().setFeederDeckActive(mResolvedDeck, false);
+        if (wasFeedingRust) {
+            mEngine.flushPcmFeeder(mResolvedDeck, 0L);
+            mEngine.setPcmEos(mResolvedDeck, false);
+        }
+        mEngine.setFeederDeckActive(mResolvedDeck, false);
         super.configure(config);
     }
 
@@ -108,10 +152,11 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     public void play() {
         mPlaying = true;
         if (mFeedingRust) {
-            RustAudioEngine eng = RustAudioEngine.get();
-            if (mResolvedDeck == eng.getActiveDeck()) {
-                eng.setDeckPlaying(mResolvedDeck, true);
-            }
+            // Re-assert output on every start/track switch. setDeckPlaying restarts the shared
+            // output only for the active deck; setMasterPlaying also recovers a stopped/underrun
+            // AAudio stream. No decoded PCM remains blocked behind mNeedAnchorSync.
+            mEngine.setDeckPlaying(mResolvedDeck, true);
+            mEngine.setMasterPlaying(true);
             return;
         }
         super.play();
@@ -121,9 +166,8 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     public void pause() {
         mPlaying = false;
         if (mFeedingRust) {
-            RustAudioEngine eng = RustAudioEngine.get();
-            if (mResolvedDeck == eng.getActiveDeck()) {
-                eng.setDeckPlaying(mResolvedDeck, false);
+            if (mResolvedDeck == mEngine.getActiveDeck()) {
+                mEngine.setDeckPlaying(mResolvedDeck, false);
             }
             return;
         }
@@ -146,15 +190,17 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
             buffer.position(buffer.limit());
             return true;
         }
-        RustAudioEngine eng = RustAudioEngine.get();
+        FeederEngine eng = mEngine;
         if (eng.deckBufferedMs(mResolvedDeck) > 4_000 || eng.deckFreeFrames(mResolvedDeck) < frames) {
             return false;
         }
         if (mNeedAnchorSync || mFramesFed == 0) {
             long mediaPtsUs = toMediaPtsUs(presentationTimeUs, mOutputStreamOffsetUs);
-            if ((mNeedAnchorSync || mFlushAnchorPending) && mediaPtsUs > 0) {
-                eng.flushPcmFeeder(mResolvedDeck, mediaPtsUs / 1000L);
-            }
+            // A seek can land anywhere, including timestamp 0. Always move the deck anchor,
+            // including the very first PCM buffer after prepare/flush/configure; never leave a
+            // post-"Best Part" track waiting with mNeedAnchorSync latched or stale deck frames.
+            // Flush stale samples and preserve this first buffer's actual media timestamp.
+            eng.flushPcmFeeder(mResolvedDeck, Math.max(0L, mediaPtsUs / 1000L));
             mBaseAnchorUs = mediaPtsUs;
             mNeedAnchorSync = false;
             mFlushAnchorPending = false;
@@ -173,7 +219,7 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     public void playToEndOfStream() throws WriteException {
         if (mFeedingRust) {
             mEosSent = true;
-            RustAudioEngine.get().setPcmEos(mResolvedDeck, true);
+            mEngine.setPcmEos(mResolvedDeck, true);
             return;
         }
         super.playToEndOfStream();
@@ -182,7 +228,7 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     @Override
     public boolean isEnded() {
         if (mFeedingRust) {
-            return mEosSent && RustAudioEngine.get().isDeckEnded(mResolvedDeck);
+            return mEosSent && mEngine.isDeckEnded(mResolvedDeck);
         }
         return super.isEnded();
     }
@@ -190,7 +236,7 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     @Override
     public boolean hasPendingData() {
         if (mFeedingRust) {
-            return RustAudioEngine.get().deckBufferedMs(mResolvedDeck) > 0;
+            return mEngine.deckBufferedMs(mResolvedDeck) > 0;
         }
         return super.hasPendingData();
     }
@@ -200,7 +246,7 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
         if (mFeedingRust) {
             return computePositionUs(mNeedAnchorSync, mFramesFed, mSampleRate,
                     mOutputStreamOffsetUs, mBaseAnchorUs,
-                    RustAudioEngine.get().deckBufferedMs(mResolvedDeck));
+                    mEngine.deckBufferedMs(mResolvedDeck));
         }
         return super.getCurrentPositionUs(sourceEnded);
     }
@@ -229,7 +275,7 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
             mNeedAnchorSync = true;
             mFlushAnchorPending = true;
             mEosSent = false;
-            RustAudioEngine.get().flushPcmFeeder(mResolvedDeck, 0L);
+            mEngine.flushPcmFeeder(mResolvedDeck, 0L);
             return;
         }
         super.flush();
@@ -237,19 +283,21 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
 
     @Override
     public void reset() {
+        boolean wasFeedingRust = mFeedingRust;
         mPlaying = false;
         mFramesFed = 0;
         mBaseAnchorUs = 0;
         mNeedAnchorSync = true;
         mFlushAnchorPending = false;
         mEosSent = false;
-        if (mFeedingRust) {
+        if (wasFeedingRust) {
             mFeedingRust = false;
-            RustAudioEngine eng = RustAudioEngine.get();
-            if (mResolvedDeck == eng.getActiveDeck()) {
-                eng.setDeckPlaying(mResolvedDeck, false);
+            mEngine.flushPcmFeeder(mResolvedDeck, 0L);
+            mEngine.setPcmEos(mResolvedDeck, false);
+            if (mResolvedDeck == mEngine.getActiveDeck()) {
+                mEngine.setDeckPlaying(mResolvedDeck, false);
             }
-            eng.setFeederDeckActive(mResolvedDeck, false);
+            mEngine.setFeederDeckActive(mResolvedDeck, false);
         }
         super.reset();
     }

@@ -2070,6 +2070,8 @@ public class Media3PlayerController implements Player.Listener {
             return;
         }
 
+        AudioPathMonitor.onTracksChanged(tracks);
+
         if (mNextPreloader != null) {
             mNextPreloader.onForegroundTracksChanged();
         }

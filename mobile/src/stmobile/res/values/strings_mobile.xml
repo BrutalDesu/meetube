@@ -711,7 +711,7 @@
     <string name="mobile_about_star_desc">Free and open source. A star helps others find it</string>
     <string name="mobile_about_share">Share TuneDAC</string>
     <string name="mobile_about_share_desc">Send the link to someone who\'d like it</string>
-    <string name="mobile_about_share_text">TuneDAC — a YouTube &amp; Hi-Res music client built on MeeTube/SmartTube: %1$s</string>
+    <string name="mobile_about_share_text">TuneDAC - a YouTube &amp; Hi-Res music client built on SmartTube: %1$s</string>
     <string name="mobile_about_repo_url" translatable="false">https://github.com/BrutalDesu/meetube</string>
     <!-- MEETUBE(about): the card at the top of About. -->
     <string name="mobile_about_dev_name" translatable="false">Yashwanth</string>
@@ -751,7 +751,7 @@
     <string name="mobile_about_tv_shot">MeeTube TV’s Home on a TV</string>
     <string name="mobile_about_reporters">Issue reporters</string>
     <string name="mobile_about_reporters_summary">Thanks to all issue reporters</string>
-    <string name="mobile_about_reporters_note">Thank you to everyone who opened an issue. Every report and idea made MeeTube better.</string>
+    <string name="mobile_about_reporters_note">Thank you to everyone who opened an issue. Every report and idea made TuneDAC better.</string>
     <string name="mobile_about_reporters_loading">Loading from GitHub…</string>
     <string name="mobile_about_reporters_failed">Couldn\'t load the list from GitHub. Check your connection and open this page again.</string>
     <plurals name="mobile_about_reporters_count">
@@ -759,14 +759,14 @@
         <item quantity="other">%d issues</item>
     </plurals>
     <string name="mobile_about_contributors">Contributors</string>
-    <string name="mobile_about_contributors_summary">Who helped build MeeTube, and what they did</string>
+    <string name="mobile_about_contributors_summary">Who helped build TuneDAC, and what they did</string>
     <string name="mobile_about_contributors_code">Code and translations</string>
     <string name="mobile_about_contributors_built_on">Built on</string>
     <string name="mobile_about_credit_zh_tw">Traditional Chinese translation (#14)</string>
     <string name="mobile_about_credit_ru">Russian translation (#194)</string>
     <string name="mobile_about_credit_icons">Red CRT, Chrome Play, Pixel Play, Starry Night and GTA VI app icons (#193)</string>
-    <string name="mobile_about_credit_smarttube">SmartTube: the player and the YouTube backend MeeTube runs on</string>
-    <string name="mobile_about_credit_newtube">NewTube: the phone app MeeTube grew from</string>
+    <string name="mobile_about_credit_smarttube">SmartTube: the player and the YouTube backend TuneDAC runs on</string>
+    <string name="mobile_about_credit_newtube">NewTube: the phone app TuneDAC grew from</string>
     <string name="mobile_about_credit_backdrop">Backdrop: the liquid glass lens on the bars</string>
     <string name="mobile_about_credit_autoeq">AutoEq: the headphone correction profiles</string>
     <string name="mobile_about_site_url" translatable="false">https://github.com/BrutalDesu/meetube</string>
@@ -847,8 +847,8 @@
     <string name="widget_play_pause">Play or pause</string>
     <string name="widget_next">Next</string>
     <string name="mobile_widget_quick_actions">Quick actions</string>
-    <string name="widget_quick_actions_desc">The fastest way to search and open MeeTube</string>
-    <string name="widget_search_hint">Search MeeTube</string>
+    <string name="widget_quick_actions_desc">The fastest way to search and open TuneDAC</string>
+    <string name="widget_search_hint">Search TuneDAC</string>
     <string name="widget_voice">Voice search</string>
     <string name="mobile_settings_you_nav_avatar">Profile picture on the You tab</string>
     <string name="mobile_settings_you_nav_avatar_summary">The bottom bar shows your account picture in place of the You icon</string>
@@ -890,7 +890,7 @@
     <string name="mobile_notifications_new_videos">New Videos</string>
     <string name="mobile_notifications_history_clear">Delete all</string>
     <string name="mobile_notifications_history_clear_confirm">Delete all notification history?</string>
-    <string name="mobile_notifications_history_empty">No missed notifications. New uploads MeeTube notified you about stay here for a day.</string>
+    <string name="mobile_notifications_history_empty">No missed notifications. New uploads TuneDAC notified you about stay here for a day.</string>
     <string name="mobile_notifications_history_deleted">Removed from history</string>
     <string name="meetune_picked_for_you">Picked for you</string>
     <string name="meetune_picked_strapline">TAILORED TO YOUR LISTENING</string>

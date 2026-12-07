@@ -86,7 +86,7 @@ public final class DiscordPresence {
             JSONObject a = new JSONObject()
                     .put("type", music ? "listening" : "watching")
                     .put("appId", music ? MEETUNE_APP_ID : MEETUBE_APP_ID)
-                    .put("name", music ? "MeeTune" : "MeeTube")
+                    .put("name", music ? "TuneDAC Music" : "TuneDAC")
                     .put("details", title)
                     .put("state", video.getAuthor() != null ? video.getAuthor() : "")
                     .put("image", video.cardImageUrl != null && video.cardImageUrl.startsWith("https://")

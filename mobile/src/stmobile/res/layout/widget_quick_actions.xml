@@ -40,7 +40,7 @@
                     android:id="@+id/widget_logo"
                     android:layout_width="24dp"
                     android:layout_height="24dp"
-                    android:src="@drawable/ic_meetube_mark_default" />
+                    android:src="@drawable/ic_tunedac_mark" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -119,7 +119,7 @@
 
                 <ImageView
                     style="@style/WidgetTileIcon"
-                    android:src="@drawable/ic_meetune"
+                    android:src="@drawable/ic_tunedac_mark"
                     android:tint="@null" />
 
                 <TextView

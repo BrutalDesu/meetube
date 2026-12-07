@@ -1039,12 +1039,13 @@ public final class MeeTunePlayerSkin {
         com.newtube.mobile.dsp.RustAudioEngine.MixSnapshot snap = eng.isAnyRustActive() ? eng.getMixSnapshot() : null;
         StringBuilder src = new StringBuilder();
         if (fmt != null) {
-            String mime = fmt.sampleMimeType != null ? fmt.sampleMimeType : fmt.codecs;
-            String codec = MimeTypes.AUDIO_OPUS.equals(mime) ? "OPUS"
-                    : MimeTypes.AUDIO_E_AC3_JOC.equals(mime) ? "Dolby Atmos"
-                    : MimeTypes.AUDIO_E_AC3.equals(mime) || MimeTypes.AUDIO_AC3.equals(mime) ? "Dolby Digital"
-                    : MimeTypes.AUDIO_AAC.equals(mime) || (mime != null && mime.startsWith("mp4a")) ? "AAC"
-                    : mime != null ? mime.replace("audio/", "").toUpperCase(Locale.US) : "PCM";
+            String codec = com.newtube.mobile.player.AudioPathMonitor.formatCodecLabel(fmt);
+            if (codec == null || codec.isEmpty() || "PCM".equals(codec)) {
+                // The renderer's Format can itself be decoded PCM; Media3 Tracks/Format selection
+                // metadata retains the real upstream Opus / AAC-LC / FLAC container codec.
+                String sourceCodec = com.newtube.mobile.player.AudioPathMonitor.sourceCodec();
+                if (sourceCodec != null && !sourceCodec.isEmpty()) codec = sourceCodec;
+            }
             src.append(codec);
             if (fmt.bitrate > 0) src.append(" · ").append(Math.round(fmt.bitrate / 1000f)).append(" kbps");
             if (fmt.sampleRate > 0) src.append(" · ").append(formatKhz(fmt.sampleRate));
@@ -1286,13 +1287,8 @@ public final class MeeTunePlayerSkin {
             sub.setText(null);
             return;
         }
-        String mime = format.sampleMimeType != null ? format.sampleMimeType : format.codecs;
-        // Issue #284: Atmos is the decoder's own verdict (the track's dec3 box says JOC), not the setting.
-        String codec = MimeTypes.AUDIO_OPUS.equals(mime) ? "OPUS"
-                : MimeTypes.AUDIO_E_AC3_JOC.equals(mime) ? "DOLBY ATMOS"
-                : MimeTypes.AUDIO_E_AC3.equals(mime) || MimeTypes.AUDIO_AC3.equals(mime) ? "DOLBY"
-                : MimeTypes.AUDIO_AAC.equals(mime) || (mime != null && mime.startsWith("mp4a")) ? "AAC"
-                : mime != null ? mime.replace("audio/", "").toUpperCase(Locale.US) : "AUDIO";
+        // Real container codec (Opus / AAC-LC / FLAC / ...), not generic decoded PCM at the sink.
+        String codec = com.newtube.mobile.player.AudioPathMonitor.formatCodecLabel(format);
         mFormat.setText(codec);
         mShownFormat = format;
         java.util.List<String> specs = new java.util.ArrayList<>();
