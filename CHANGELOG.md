@@ -1,8 +1,8 @@
 <div align="center">
 
-# MeeTube Changelog
+# TuneDAC Changelog
 
-Every MeeTube release, newest first.<br>
+Every TuneDAC release, newest first.<br>
 ✨ New &nbsp;·&nbsp; 🛠️ Changed &nbsp;·&nbsp; 🐛 Fixed
 
 </div>
@@ -10,6 +10,7 @@ Every MeeTube release, newest first.<br>
 
 | Version | Released | Highlights |
 | :-- | :-- | :-- |
+| [**3.7.1** Pure](#371-pure) | 2026-12-07 | TuneDAC M3 Player & Rust DSP |
 | [**3.7.0** Fuego](#370-fuego) | 2026-12-03 | Sleek |
 | [**3.6.8** Siuu](#368-siuu) | 2026-12-01 | Your buttons |
 | [**3.6.5** Vega](#365-vega) | 2026-11-30 | Ask |
@@ -56,6 +57,19 @@ Every MeeTube release, newest first.<br>
 | [**1.5.0**](#150) | 2026-10-07 | Shorts |
 | [**1.0.0**](#100) | 2026-10-07 | Floating Glass |
 
+
+## 3.7.1 Pure
+
+> **TuneDAC M3 Player & Rust DSP**
+> 📅 2026-12-07
+
+### ✨ Highlights
+
+- **M3 Expressive TuneDAC Music player:** Modernized player layout with compact Output pill (`Audio Output & Signal Path` sheet), clean Auto-Mix & `Mix Next` controls, and synchronized `0:00` progress bar reset on track changes.
+- **Unified Rust audio DSP (`libmeetube_dsp.so`):** Dual-deck `16 KB`-aligned native audio engine with Parametric EQ, AutoEq, BS2B crossfeed, BS.1770 LUFS loudness, WAV IR convolver, smoother AAudio handoff, and USB DAC / Bit-Perfect preferences.
+- **Battery, glass & Media3 `1.11.1` video:** Eliminated idle 60fps GlassView / paused spectrum redraws, upgraded Media3 to `1.11.1` with `[HW]` SurfaceView playback & Stats for Nerds, plus offline addon cache & LRCLIB external synced lyrics.
+
+---
 
 ## 3.7.0 Fuego
 
