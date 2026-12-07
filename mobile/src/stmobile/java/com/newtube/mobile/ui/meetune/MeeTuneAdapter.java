@@ -586,6 +586,7 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
      * dark, ink in light) haloed in itself.
      */
     private static void glow(TextView text, int radiusDp) {
+        if (!com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(text.getContext())) return; // strip tab glow in Studio/OLED
         int color = text.getCurrentTextColor();
         int radius = dp(text.getContext(), radiusDp);
         text.setTextColor((color & 0x00FFFFFF) | 0xF5000000); // bright, the glow carries the softness
@@ -714,8 +715,9 @@ final class MeeTuneAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         bar.setVisibility(on ? View.VISIBLE : View.GONE);
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             float r = dp(art.getContext(), 6);
-            art.setRenderEffect(on ? android.graphics.RenderEffect.createBlurEffect(r, r,
-                    android.graphics.Shader.TileMode.CLAMP) : null);
+            boolean legacy = com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(art.getContext());
+            art.setRenderEffect(on && legacy ? android.graphics.RenderEffect.createBlurEffect(r, r,
+                    android.graphics.Shader.TileMode.CLAMP) : null); // no cover blur unless Legacy
         }
         if (!on) return;
         String percent = item.downloadPercent + "%";

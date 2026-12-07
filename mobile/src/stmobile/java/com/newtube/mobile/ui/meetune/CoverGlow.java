@@ -54,6 +54,7 @@ final class CoverGlow extends RecyclerView.ItemDecoration {
     /** Once per list. */
     static void attach(RecyclerView list) {
         if (Build.VERSION.SDK_INT < 28) return;
+        if (!com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(list.getContext())) return; // no cover glow by default
         for (int i = 0; i < list.getItemDecorationCount(); i++) {
             if (list.getItemDecorationAt(i) instanceof CoverGlow) return;
         }
@@ -62,6 +63,7 @@ final class CoverGlow extends RecyclerView.ItemDecoration {
 
     @Override
     public void onDraw(@NonNull Canvas canvas, @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
+        if (!com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(parent.getContext())) return; // Legacy only
         if (!MeeTune.coverGlow(parent.getContext())) return;
         for (int i = 0; i < parent.getChildCount(); i++) {
             draw(canvas, parent, parent.getChildAt(i));

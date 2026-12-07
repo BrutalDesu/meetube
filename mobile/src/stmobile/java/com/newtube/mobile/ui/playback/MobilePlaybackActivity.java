@@ -6217,7 +6217,8 @@ public class MobilePlaybackActivity extends MobileActivity
     private void applyAmbientSetting() {
         boolean ambient = AmbientGlow.isOn(this)
                 && !mAudioOnly
-                && (mMeeTune == null || !mMeeTune.isShown());
+                && (mMeeTune == null || !mMeeTune.isShown())
+                && com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(this); // Legacy Glass & Glow only
         if (ambient && mAmbient == null && mVideoTexture != null && mWatchContent != null) {
             mAmbient = new AmbientGlow(mWatchContent, mVideoTexture, ambientPageColor());
             mAmbient.setBar(findViewById(android.R.id.content)); // the status bar glows too

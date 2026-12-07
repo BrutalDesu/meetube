@@ -141,6 +141,21 @@ final class AppPages {
                 .bind(ThemeMode::get, mode -> ThemeMode.set(context, mode)),
                 132, Tiles.THEME_SYSTEM, Tiles.THEME_LIGHT, Tiles.THEME_DARK));
 
+        // Lightweight rendering modes; Legacy Glass & Glow is explicitly opt-in and retains existing class/prefs names.
+        rows.add(SettingsRow.<String>choice(context.getString(R.string.meetune_visual_effects_style))
+                .option(context.getString(R.string.meetune_visual_effects_tonal),
+                        com.newtube.mobile.ui.common.VisualEffectsStyle.TONAL_STUDIO)
+                .option(context.getString(R.string.meetune_visual_effects_oled),
+                        com.newtube.mobile.ui.common.VisualEffectsStyle.PURE_OLED)
+                .option(context.getString(R.string.meetune_visual_effects_legacy),
+                        com.newtube.mobile.ui.common.VisualEffectsStyle.LEGACY_GLASS_GLOW)
+                .bind(() -> com.newtube.mobile.ui.common.VisualEffectsStyle.current(context),
+                        style -> com.newtube.mobile.ui.common.VisualEffectsStyle.set(context, style)));
+        rows.add(SettingsRow.toggle(context.getString(R.string.meetune_minimal_spectrum),
+                context.getString(R.string.meetune_minimal_spectrum_summary),
+                () -> com.newtube.mobile.ui.common.VisualEffectsStyle.minimalSpectrum(context),
+                on -> com.newtube.mobile.ui.common.VisualEffectsStyle.setMinimalSpectrum(context, on)));
+
         // MEETUBE(accent): the accent colour palette, and the Player and Shorts progress lines, in one sheet.
         rows.add(SettingsRow.action(0, context.getString(R.string.mobile_settings_progress_color),
                 () -> ProgressColorSheet.summary(context), ProgressColorSheet::show));

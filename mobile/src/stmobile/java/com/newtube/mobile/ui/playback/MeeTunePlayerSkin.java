@@ -1,7 +1,6 @@
 package com.newtube.mobile.ui.playback;
 
 import android.content.Context;
-import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -113,6 +112,7 @@ public final class MeeTunePlayerSkin {
     private final Controls mControls;
     private final ImageView mBg;
     private final MeeTunePulse mPulse;
+    private final MeeTuneSpectrumBar mSpectrum;
     private final ImageView mArt;
     private final TextView mFormat;
     private final TextView mTitle;
@@ -169,6 +169,8 @@ public final class MeeTunePlayerSkin {
     private long mTouchedAt = -HANDS_OFF_MS;
     @Nullable
     private String mVideoId;
+    @Nullable
+    private String mPaletteKey; // stable per-track LRU key
     private boolean mNextArtFetched;
     /** The play state the last update saw (null before the first): a change pops the title. */
     @Nullable private Boolean mWasPlaying;
@@ -197,18 +199,27 @@ public final class MeeTunePlayerSkin {
             update();
             sweep(MeeTune.videoSongLoading());
             boolean moving = mVideoSong || (mCanvasClip != null && mCanvasLevel > 0f);
-            // A cover-only song: its blurred cover breathes with the bass (disabled when hidden, screen off, or backgrounded).
-            boolean visualizerWanted = isShown()
-                    && !moving
-                    && mCanvasClip == null
+            boolean active = isShown()
                     && mControls.playing()
                     && !MiniPlayerBridge.isActive()
+                    && com.newtube.mobile.dsp.DspLifecycle.isUiActive(); // false when hidden, screen off, or backgrounded
+            boolean legacyRendering = com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(mRoot.getContext());
+            boolean pulseWanted = active
+                    && !moving
+                    && mCanvasClip == null
                     && MeeTune.ambient(mRoot.getContext())
-                    && MeeTune.beatPulse(mRoot.getContext())
-                    && com.newtube.mobile.dsp.DspLifecycle.isUiActive();
-            com.newtube.mobile.ui.meetune.MeeTuneEq.setVisualizerVisible(visualizerWanted);
-            mPulse.setRunning(visualizerWanted);
-            if (moving && !MiniPlayerBridge.isActive()) { // the ambient follows a moving picture
+                    && MeeTune.beatPulse(mRoot.getContext());
+            boolean spectrumWanted = active
+                    && !moving
+                    && mCanvasClip == null
+                    && com.newtube.mobile.ui.common.VisualEffectsStyle.minimalSpectrum(mRoot.getContext())
+                    && com.newtube.mobile.dsp.MeetubeNative.isAvailable(); // optional libmeetube_dsp.so
+            mSpectrum.setVisibility(spectrumWanted ? View.VISIBLE : View.GONE);
+            mSpectrum.setRunning(spectrumWanted); // Minimal Spectrum Bar, no glow/blur + stops when inactive
+            mPulse.setRunning(legacyRendering && pulseWanted); // per-frame blurred pulse is Legacy Glass & Glow only
+            com.newtube.mobile.ui.meetune.MeeTuneEq.setVisualizerVisible(
+                    spectrumWanted || (legacyRendering && pulseWanted));
+            if (legacyRendering && moving && !MiniPlayerBridge.isActive()) { // Legacy per-frame ambient only
                 if (mVideoSong) holdVideo();
                 int speed = MeeTune.ambientSpeed(mRoot.getContext());
                 if (++mVideoTicks % AMBIENT_TICKS[speed] == 0) videoAmbient(AMBIENT_MELT_MS[speed]);
@@ -226,9 +237,11 @@ public final class MeeTunePlayerSkin {
         if (hostActivity != null) {
             hostActivity.getOnBackPressedDispatcher().addCallback(hostActivity, mSubpageBack);
         }
-        mRoot.setElevation(100f); // over the watch page and its controls
+        mRoot.setElevation(com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(context)
+                ? 100f : 0f); // shadow/glow reserved for explicit Legacy; Tonal/OLED stay flat static
         mBg = mRoot.findViewById(R.id.meetune_player_bg);
         mPulse = new MeeTunePulse(mBg);
+        mSpectrum = mRoot.findViewById(R.id.meetune_spectrum);
         mArt = mRoot.findViewById(R.id.meetune_player_art);
         mFormat = mRoot.findViewById(R.id.meetune_player_format);
         mTitle = mRoot.findViewById(R.id.meetune_player_title);
@@ -793,6 +806,7 @@ public final class MeeTunePlayerSkin {
 
     /** A soft light running along the seek bar's track, round and round, while a video song loads. */
     private void sweep(boolean on) {
+        if (!com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(mRoot.getContext())) on = false; // no GlowSeek sweep
         if (on == (mSweep != null)) return;
         if (!on) {
             mSweep.cancel();
@@ -1252,6 +1266,10 @@ public final class MeeTunePlayerSkin {
 
     private void blurPill(boolean out, long ms) {
         View content = mRoot.findViewById(R.id.meetune_player_info_inner);
+        if (!com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(mRoot.getContext())) {
+            if (Build.VERSION.SDK_INT >= 31) content.setRenderEffect(null);
+            return; // no blur transitions / glow in Tonal Studio + Pure OLED
+        }
         float dp = content.getResources().getDisplayMetrics().density;
         android.animation.ValueAnimator blur = android.animation.ValueAnimator.ofFloat(out ? 0f : 1f, out ? 1f : 0f);
         blur.setDuration(ms);
@@ -1374,12 +1392,14 @@ public final class MeeTunePlayerSkin {
             invalidate(); // a menu took the focus (the bars rest under it) or gave it back
         }
 
-        /** The bars and their glow take {@code color}, easing over from the old one. */
+        /** Legacy eases accent; Studio/OLED sets it once, no per-frame accent animator. */
         void setColor(int color) {
             int from = mBar.getColor();
             if (from == color) return;
-            if (!isAttachedToWindow()) { // not shown yet: nothing to ease from
+            if (!isAttachedToWindow()
+                    || !com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(getContext())) {
                 mBar.setColor(color);
+                invalidate();
                 return;
             }
             android.animation.ValueAnimator shift = android.animation.ValueAnimator.ofArgb(from, color).setDuration(600);
@@ -1399,6 +1419,7 @@ public final class MeeTunePlayerSkin {
 
         @Override
         protected void onDraw(android.graphics.Canvas canvas) {
+            if (!com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(getContext())) return; // optional MeeTuneSpectrumBar replaces this
             // Under a menu or sheet the bars rest, so the player stops redrawing while it pops in.
             boolean moving = mPlaying && hasWindowFocus();
             mMotion = Math.max(0f, Math.min(1f, mMotion + (moving ? 0.16f : -0.12f)));
@@ -1546,6 +1567,20 @@ public final class MeeTunePlayerSkin {
 
     private float artDist() {
         return mArt.getWidth() * 0.62f;
+    }
+
+    /** Copy tiny artwork pixels off-screen; actual hue analysis happens in TrackPalette's background worker. */
+    private static int[] artPixels(android.graphics.drawable.Drawable art) {
+        android.graphics.Bitmap small = android.graphics.Bitmap.createBitmap(24, 24, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas = new android.graphics.Canvas(small);
+        android.graphics.Rect bounds = art.copyBounds();
+        art.setBounds(0, 0, 24, 24);
+        art.draw(canvas); // cheap pixel copy on UI; expensive hue scan runs on TrackPalette worker
+        art.setBounds(bounds);
+        int[] pixels = new int[24 * 24];
+        small.getPixels(pixels, 0, 24, 0, 0, 24, 24);
+        small.recycle();
+        return pixels;
     }
 
     /** The view's picture drawn into a bitmap Glide doesn't own (at most 512px a side), or null. */
@@ -1781,11 +1816,38 @@ public final class MeeTunePlayerSkin {
     /** The scrim's resting alpha for this cover: the minimize flight hands back this, not 1 (a black player). */
     private float mDim = 0.34f;
 
-    /** Ambient blur on or off (the menu's switch): off, the player's plain background shows. */
+    /** Legacy ambient blur on/off; Studio + Pure OLED always use their own static rendering. */
     public void applyAmbient() {
-        int shown = MeeTune.ambient(mRoot.getContext()) ? View.VISIBLE : View.INVISIBLE;
+        Context context = mRoot.getContext();
+        if (!com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(context)) {
+            mBg.setVisibility(View.INVISIBLE);
+            mRoot.findViewById(R.id.meetune_player_scrim).setVisibility(View.INVISIBLE); // no blurred art + scrim
+            mPulse.setRunning(false);
+            if (com.newtube.mobile.ui.common.VisualEffectsStyle.isPureOled(context)) {
+                mRoot.setBackgroundColor(android.graphics.Color.BLACK); // #000000 hairline surfaces, no gradient
+            } else {
+                applyTonalPalette(com.newtube.mobile.ui.common.TrackPalette.fallback()); // banding-free #0A0A0C base + muted palette
+            }
+            return;
+        }
+        int shown = MeeTune.ambient(context) ? View.VISIBLE : View.INVISIBLE;
         mBg.setVisibility(shown);
         mRoot.findViewById(R.id.meetune_player_scrim).setVisibility(shown);
+    }
+
+    /** Applies a cached per-track palette; called on main thread only after background extraction. */
+    private void applyTonalPalette(com.newtube.mobile.ui.common.TrackPalette.Palette palette) {
+        if (com.newtube.mobile.ui.common.VisualEffectsStyle.isPureOled(mRoot.getContext())) return;
+        android.graphics.drawable.GradientDrawable gradient = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                com.newtube.mobile.ui.common.TrackPalette.gradientColors(palette));
+        gradient.setDither(true); // no 8-bit banding on #0A0A0C + muted artwork gradient
+        mRoot.setBackground(gradient);
+        mAccent = palette.accent;
+        ((EqBars) mRoot.findViewById(R.id.meetune_player_eq)).setColor(palette.accent); // harmless when hidden
+        if (mQueueBars != null) mQueueBars.setColor(palette.accent);
+        if (mGamesPage != null) mGamesPage.setAccent(palette.accent);
+        tintInfoPill(palette.accent); // existing renderer clears background + white text in Studio
     }
 
     private void dimForCover(android.graphics.drawable.Drawable art) {
@@ -1817,14 +1879,32 @@ public final class MeeTunePlayerSkin {
         mArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
         mArt.setImageDrawable(art);
         fitArt();
-        ambient(art);
-        int accent = accent(art);
-        dimForCover(art);
-        ((EqBars) mRoot.findViewById(R.id.meetune_player_eq)).setColor(accent);
-        mAccent = accent;
-        if (mQueueBars != null) mQueueBars.setColor(accent);
-        if (mGamesPage != null) mGamesPage.setAccent(accent);
-        tintInfoPill(accent);
+        Context context = mRoot.getContext();
+        if (com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(context)) { // opt-in legacy extraction + ambient
+            ambient(art);
+            int accent = accent(art); // legacy vivid accent path only
+            dimForCover(art);
+            ((EqBars) mRoot.findViewById(R.id.meetune_player_eq)).setColor(accent);
+            mAccent = accent;
+            if (mQueueBars != null) mQueueBars.setColor(accent);
+            if (mGamesPage != null) mGamesPage.setAccent(accent);
+            tintInfoPill(accent);
+        } else if (com.newtube.mobile.ui.common.VisualEffectsStyle.isPureOled(context)) { // OLED has no palette extraction + gradient
+            mAccent = android.graphics.Color.WHITE;
+            ((EqBars) mRoot.findViewById(R.id.meetune_player_eq)).setColor(mAccent);
+            if (mQueueBars != null) mQueueBars.setColor(mAccent);
+            if (mGamesPage != null) mGamesPage.setAccent(mAccent);
+            tintInfoPill(mAccent);
+            mRoot.setBackgroundColor(android.graphics.Color.BLACK);
+        } else { // Tonal Studio: muted dark per-track palette, async; stable base + accent; static rendering
+            String key = mPaletteKey != null && !mPaletteKey.isEmpty()
+                    ? mPaletteKey : (mVideoId != null ? mVideoId : art.toString());
+            com.newtube.mobile.ui.common.TrackPalette.loadAsync(key, artPixels(art), palette -> {
+                if (key.equals(mPaletteKey) || key.equals(mVideoId)) applyTonalPalette(palette);
+            });
+            com.newtube.mobile.ui.common.TrackPalette.Palette cached = com.newtube.mobile.ui.common.TrackPalette.get(key);
+            if (cached != null) applyTonalPalette(cached);
+        }
         Float at = SWUNG.get(mArt);
         if (at != null && Math.abs(at) >= 0.99f) { // it left: come in from the other side
             place(mArt, mDir, artDist(), 24f);
@@ -1891,6 +1971,7 @@ public final class MeeTunePlayerSkin {
         }
         if (video.videoId != null && !video.videoId.equals(mVideoId)) {
             mVideoId = video.videoId;
+            mPaletteKey = video.videoId; // per-track palette cache key, not per-artwork URL
             mSeeking = false;
             mSeek.setProgress(0);
             showTimes(0L, Math.max(0L, video.getDurationMs()));
@@ -3859,18 +3940,16 @@ public final class MeeTunePlayerSkin {
         }
     }
 
-    /**
-     * The song's bar, glowing: a soft light along the played part (API 28+, where the blur draws
-     * on the GPU) and MeeTube's progress glow at its head. Settings > Customization > Progress glow
-     * turns both off, as it does every other bar's.
-     */
-    /** Material 3 Expressive seek bar: thick rounded track, right end-dot, and vertical pill thumb. */
+    /** M3 in Studio/OLED; original GlowSeek rendering only when explicit Legacy Glass & Glow is selected. */
     public static final class GlowSeek extends SeekBar {
         private final Paint mTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint mFill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint mThumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float mDensity;
         private final boolean mIsScrubber;
+        private float mPop;
+        @Nullable private android.animation.ValueAnimator mPopAnim;
+
         public GlowSeek(Context context, AttributeSet attrs) {
             super(context, attrs);
             mDensity = getResources().getDisplayMetrics().density;
@@ -3880,18 +3959,24 @@ public final class MeeTunePlayerSkin {
             mThumbPaint.setColor(0xFFFFFFFF);
         }
 
-        /** 0 at rest, 1 held: expands thumb smoothly while scrubbing. */
-        private float mPop;
-        @Nullable private android.animation.ValueAnimator mPopAnim;
+        private boolean renderingLegacy() {
+            return com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(getContext());
+        }
 
         @Override
         public boolean onTouchEvent(android.view.MotionEvent event) {
-            int action = event.getActionMasked();
-            if (action == android.view.MotionEvent.ACTION_DOWN) {
-                pop(1f, 220, new android.view.animation.OvershootInterpolator(1.8f));
-                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-            } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
-                pop(0f, 220, com.newtube.mobile.ui.common.Motion.STANDARD);
+            if (renderingLegacy()) {
+                int action = event.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_DOWN) {
+                    pop(1f, 220, new android.view.animation.OvershootInterpolator(1.8f));
+                    performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                    pop(0f, 220, com.newtube.mobile.ui.common.Motion.STANDARD);
+                }
+            } else if (mPopAnim != null) { // runtime style switch cancels per-frame scrub animation
+                mPopAnim.cancel();
+                mPopAnim = null;
+                mPop = 0f;
             }
             return super.onTouchEvent(event);
         }
@@ -3910,6 +3995,7 @@ public final class MeeTunePlayerSkin {
         @Override
         protected synchronized void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            if (!renderingLegacy()) return; // Tonal Studio + Pure OLED: platform rendering, no halo / overpainting
             int range = getMax();
             int progress = getProgress();
             int left = getPaddingLeft();
@@ -3918,9 +4004,8 @@ public final class MeeTunePlayerSkin {
             float frac = range > 0 ? Math.max(0f, Math.min(1f, (float) progress / range)) : 0f;
             float x = left + (right - left) * frac;
             if (mIsScrubber) {
-                float trackHalf = 3.5f * mDensity; // bold 7dp M3 Expressive track
+                float trackHalf = 3.5f * mDensity;
                 canvas.drawRoundRect(left, cy - trackHalf, right, cy + trackHalf, trackHalf, trackHalf, mTrackPaint);
-                // Subtle end-stop dot on the right edge matching M3 Expressive sliders
                 canvas.drawCircle(right - trackHalf, cy, 1.5f * mDensity, mFill);
                 float thumbW = (3.5f + 1.5f * mPop) * mDensity;
                 float thumbHalfH = (13f + 3f * mPop) * mDensity;
@@ -3937,9 +4022,7 @@ public final class MeeTunePlayerSkin {
             float half = 1.75f * mDensity * (1f + 0.75f * mPop);
             if (range > 0 && progress > 0) {
                 canvas.drawRoundRect(left, cy - half, Math.max(x, left + 2 * half), cy + half, half, half, mFill);
-                if (mPop > 0.05f && progress < range) {
-                    canvas.drawCircle(x, cy, 5.5f * mDensity * mPop, mThumbPaint);
-                }
+                if (mPop > 0.05f && progress < range) canvas.drawCircle(x, cy, 5.5f * mDensity * mPop, mThumbPaint);
             }
         }
     }

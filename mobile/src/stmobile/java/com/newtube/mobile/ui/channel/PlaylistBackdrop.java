@@ -26,13 +26,15 @@ import java.security.MessageDigest;
 final class PlaylistBackdrop {
     private final View mHost;
     private final ImageView mImage;
+    private final boolean mLegacyRendering;
     private String mUrl;
 
     PlaylistBackdrop(View host, ImageView image) {
         mHost = host;
         mImage = image;
+        mLegacyRendering = com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(host.getContext());
         image.setColorFilter(0x66000000, PorterDuff.Mode.SRC_ATOP);
-        if (Build.VERSION.SDK_INT >= 31) {
+        if (mLegacyRendering && Build.VERSION.SDK_INT >= 31) {
             float blur = 32 * host.getResources().getDisplayMetrics().density;
             image.setRenderEffect(RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP));
         }
@@ -46,6 +48,10 @@ final class PlaylistBackdrop {
             return;
         }
         mUrl = url;
+        if (!mLegacyRendering) { // no sharp/frosted artwork wash in Tonal Studio or Pure OLED
+            mHost.setVisibility(View.GONE);
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             Glide.with(mImage).load(url).override(320, 180).centerCrop().into(mImage);
         } else {
@@ -54,7 +60,7 @@ final class PlaylistBackdrop {
     }
 
     void follow(View header, int toolbarHeight, int dy, boolean visible) {
-        mHost.setVisibility(visible ? View.VISIBLE : View.GONE);
+        mHost.setVisibility(visible && mLegacyRendering ? View.VISIBLE : View.GONE);
         if (!visible) {
             return;
         }

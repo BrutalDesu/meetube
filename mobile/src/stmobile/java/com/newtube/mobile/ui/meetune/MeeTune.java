@@ -234,7 +234,8 @@ public final class MeeTune {
         away.addUpdateListener(a -> {
             float f = (float) a.getAnimatedValue();
             content.setAlpha(1f - 0.75f * f);
-            if (Build.VERSION.SDK_INT >= 31 && f > 0.01f) {
+            if (Build.VERSION.SDK_INT >= 31 && f > 0.01f
+                    && com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(from)) { // blur only in Legacy
                 content.setRenderEffect(RenderEffect.createBlurEffect(radius * f, radius * f, Shader.TileMode.CLAMP));
             }
         });

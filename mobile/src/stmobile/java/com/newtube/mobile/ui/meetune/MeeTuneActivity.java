@@ -120,6 +120,13 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
     protected void onCreate(@Nullable Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.activity_meetune);
+        boolean legacyRendering = com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(this);
+        boolean pureOled = com.newtube.mobile.ui.common.VisualEffectsStyle.isPureOled(this);
+        int renderingBackground = pureOled ? 0xFF000000 : 0xFF0A0A0C;
+        findViewById(R.id.meetune_root).setBackgroundColor(renderingBackground);
+        findViewById(R.id.meetune_blur).setBackgroundColor(renderingBackground);
+        findViewById(R.id.meetune_cover_source).setBackgroundColor(renderingBackground);
+        if (!legacyRendering && android.os.Build.VERSION.SDK_INT >= 31) findViewById(R.id.meetune_backdrop).setRenderEffect(null);
         com.newtube.mobile.ui.common.Motion.frostIn(findViewById(android.R.id.content)); // comes in out of MeeTube's blur
         // The mini card reorders its last host through ViewManager; Back from here is MeeTube.
         ViewManager.instance(this).register(MeeTuneActivity.class, MeeTuneActivity.class,
@@ -199,7 +206,7 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
             if (topFrost.getTranslationY() != slide) topFrost.setTranslationY(slide);
             return true;
         });
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
+        if (legacyRendering && android.os.Build.VERSION.SDK_INT >= 31) { // Legacy Glass & Glow only
             float blur = MeeTuneAdapter.dp(this, 40);
             findViewById(R.id.meetune_backdrop).setRenderEffect(
                     android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.CLAMP));
@@ -1111,6 +1118,12 @@ public class MeeTuneActivity extends MobileActivity implements MiniPlayerBridge.
 
     private void showBackdrop(@Nullable String art) {
         ImageView backdrop = findViewById(R.id.meetune_backdrop);
+        if (!com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(this)) {
+            backdrop.setVisibility(View.GONE); // static per-track rendering; no artwork wash or blur
+            Glide.with(backdrop).clear(backdrop);
+            if (android.os.Build.VERSION.SDK_INT >= 31) backdrop.setRenderEffect(null);
+            return;
+        }
         if (art == null) {
             backdrop.setVisibility(View.GONE);
             Glide.with(backdrop).clear(backdrop);

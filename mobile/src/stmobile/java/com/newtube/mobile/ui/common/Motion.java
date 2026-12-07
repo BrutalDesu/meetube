@@ -56,6 +56,13 @@ public final class Motion {
      * on the same view takes over from the running one.
      */
     public static void frostIn(android.view.View view) {
+        if (!VisualEffectsStyle.isLegacyGlassGlow(view.getContext())) {
+            view.animate().cancel();
+            stopFrost(view);
+            if (android.os.Build.VERSION.SDK_INT >= 31) view.setRenderEffect(null);
+            view.setAlpha(1f); // no blur/glow; other page motion need not be coupled to rendering style
+            return; // static rendering by default
+        }
         view.animate().cancel();
         view.setAlpha(0f);
         view.animate().alpha(1f).setDuration(FROST_MS).setInterpolator(EMPHASIZED_DECELERATE).withLayer().start();
@@ -93,6 +100,15 @@ public final class Motion {
      */
     public static void frostInTogether(android.view.View... views) {
         if (views.length == 0) {
+            return;
+        }
+        if (!VisualEffectsStyle.isLegacyGlassGlow(views[0].getContext())) {
+            for (android.view.View view : views) {
+                view.animate().cancel();
+                stopFrost(view);
+                if (android.os.Build.VERSION.SDK_INT >= 31) view.setRenderEffect(null);
+                view.setAlpha(1f);
+            }
             return;
         }
         for (android.view.View view : views) {

@@ -154,6 +154,7 @@ public class GlassView extends FrameLayout {
     private final Paint mTintPaint = new Paint();
     private final Paint mNoisePaint = new Paint();
     private final Paint mRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mStaticBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mRimRect = new RectF();
     private final int[] mLoc = new int[2];
     private final int[] mSourceLoc = new int[2];
@@ -180,7 +181,8 @@ public class GlassView extends FrameLayout {
     @Nullable private Object mHighlight;
 
     private final ViewTreeObserver.OnPreDrawListener mTrackPosition = () -> {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        if (renderingLegacy()
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 && mSource != null && mSource.node != null && isShown() && mGlassShown && getAlpha() > 0.01f
                 && mSource.sampling && !BatterySaver.lite()
                 && (mSource.generation() != mRecordedSourceGen || hasMoved())) {
@@ -195,7 +197,8 @@ public class GlassView extends FrameLayout {
      * a smear trailing the page). Any scroll in the window re-records it.
      */
     private final ViewTreeObserver.OnScrollChangedListener mTrackScroll = () -> {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        if (renderingLegacy()
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 && mSource != null && mSource.node != null && isShown() && mGlassShown && getAlpha() > 0.01f
                 && mSource.sampling && !BatterySaver.lite()) {
             invalidate();
@@ -212,7 +215,8 @@ public class GlassView extends FrameLayout {
         TypedArray a = context.obtainStyledAttributes(attrs, R.styleable.GlassView);
         mCorner = a.getDimension(R.styleable.GlassView_glassCornerRadius, 24 * mDensity);
         mTint = a.getColor(R.styleable.GlassView_glassTint, 0x66121212);
-        mLiquid = a.getBoolean(R.styleable.GlassView_glassLiquid, true) && Glass.isLiquid(context);
+        boolean legacy = VisualEffectsStyle.isLegacyGlassGlow(context);
+        mLiquid = legacy && a.getBoolean(R.styleable.GlassView_glassLiquid, true) && Glass.isLiquid(context);
         mBaseCorner = mCorner;
         mBaseLiquid = mLiquid;
         mOnGlass = a.getBoolean(R.styleable.GlassView_glassOnGlass, false);
@@ -220,6 +224,9 @@ public class GlassView extends FrameLayout {
         mFadeBottom = a.getDimensionPixelSize(R.styleable.GlassView_glassFadeBottom, 0);
         a.recycle();
         mFadePaint.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN));
+        mStaticBorderPaint.setStyle(Paint.Style.STROKE);
+        mStaticBorderPaint.setColor(VisualEffectsStyle.BORDER);
+        mStaticBorderPaint.setStrokeWidth(mDensity);
 
         setWillNotDraw(false);
         setOutlineProvider(new ViewOutlineProvider() {
@@ -231,9 +238,11 @@ public class GlassView extends FrameLayout {
         });
         setClipToOutline(true);
 
-        mNoisePaint.setShader(new BitmapShader(noise(), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
-        mNoisePaint.setAlpha(NOISE_ALPHA);
-        setUpRim(mRimPaint, mDensity);
+        if (legacy) { // noise + shader + blurred rim are strictly opt-in Legacy Glass & Glow
+            mNoisePaint.setShader(new BitmapShader(noise(), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
+            mNoisePaint.setAlpha(NOISE_ALPHA);
+            setUpRim(mRimPaint, mDensity);
+        }
     }
 
     /** Kyant's Highlight.Default: a 0.5dp line (stroked 1dp across the edge), softened by 0.25dp. */
@@ -307,6 +316,10 @@ public class GlassView extends FrameLayout {
      * top bar's brand and buttons sit straight on the bar's frost). Call before {@link #setSource}.
      */
     /** The colour laid over the frost (its alpha is how strong), e.g. a song cover's accent. */
+    private boolean renderingLegacy() {
+        return VisualEffectsStyle.isLegacyGlassGlow(getContext());
+    }
+
     public void setTint(int tint) {
         mTint = tint;
         invalidate();
@@ -413,7 +426,8 @@ public class GlassView extends FrameLayout {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (!renderingLegacy()) setElevation(0f); // no shadow/glow unless explicitly Legacy
+        if (renderingLegacy() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             getViewTreeObserver().addOnPreDrawListener(mTrackPosition);
             getViewTreeObserver().addOnScrollChangedListener(mTrackScroll);
         }
@@ -432,24 +446,42 @@ public class GlassView extends FrameLayout {
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         mRimRect.set(0, 0, w, h);
-        // MEETUNE(fold): the mini pill and its two circles resize every frame while the bar folds;
-        // compiling a fresh AGSL shader per frame (rim and lens) stuttered. One each, new uniforms.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (mHighlight == null) mHighlight = highlight(w, h, radius(w, h));
-            else setHighlight((RuntimeShader) mHighlight, w, h, radius(w, h));
-            mRimPaint.setShader((Shader) mHighlight);
-        } else {
-            mRimPaint.setShader(rimShader(w, h, radius(w, h)));
-        }
-        if (mFadeBottom > 0) {
-            mFadePaint.setShader(new LinearGradient(0, h - mFadeBottom, 0, h,
-                    0xFF000000, 0x00000000, Shader.TileMode.CLAMP));
+        if (renderingLegacy()) {
+            // MEETUNE(fold): legacy shaders are compiled once and only rebuilt on size changes.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (mHighlight == null) mHighlight = highlight(w, h, radius(w, h));
+                else setHighlight((RuntimeShader) mHighlight, w, h, radius(w, h));
+                mRimPaint.setShader((Shader) mHighlight);
+            } else {
+                mRimPaint.setShader(rimShader(w, h, radius(w, h)));
+            }
+            if (mFadeBottom > 0) {
+                mFadePaint.setShader(new LinearGradient(0, h - mFadeBottom, 0, h,
+                        0xFF000000, 0x00000000, Shader.TileMode.CLAMP));
+            }
         }
     }
 
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         if (!mGlassShown) {
+            return;
+        }
+        if (!renderingLegacy()) { // Tonal Studio + Pure OLED: solid + hairline + M3 children, zero blur/glow
+            mTintPaint.setColor(VisualEffectsStyle.isPureOled(getContext())
+                    ? VisualEffectsStyle.OLED_BLACK : VisualEffectsStyle.TONAL_BACKGROUND);
+            canvas.drawRect(0, 0, getWidth(), getHeight(), mTintPaint);
+            int w = getWidth(), h = getHeight();
+            if (w > 0 && h > 0) {
+                float stroke = VisualEffectsStyle.isPureOled(getContext()) ? 1f : mDensity;
+                mStaticBorderPaint.setStrokeWidth(stroke);
+                mStaticBorderPaint.setColor(VisualEffectsStyle.BORDER);
+                float inset = stroke / 2f;
+                float r = Math.max(0, radius(w, h) - inset);
+                mRimRect.set(inset, inset, w - inset, h - inset);
+                canvas.drawRoundRect(mRimRect, r, r, mStaticBorderPaint); // 1dp Tonal; hairline OLED
+            }
+            super.onDraw(canvas);
             return;
         }
         boolean live = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && mNode != null && mSource != null

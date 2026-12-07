@@ -23,6 +23,7 @@ final class MeeTunePulse implements Runnable {
     }
 
     void setRunning(boolean on) {
+        if (on && !com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(mBg.getContext())) on = false; // Legacy only
         if (on == mRunning) return;
         mRunning = on;
         mBg.removeCallbacks(this);

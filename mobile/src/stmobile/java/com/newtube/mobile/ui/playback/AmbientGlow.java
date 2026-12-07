@@ -124,7 +124,15 @@ public final class AmbientGlow implements Runnable {
         }
     }
 
+    private boolean renderingLegacy() {
+        return com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(mHost.getContext());
+    }
+
     void start() {
+        if (!renderingLegacy()) { // Studio/OLED never start per-frame artwork sampling
+            stop();
+            return;
+        }
         int speed = speed(mHost.getContext()); // a speed picked mid-video applies from the next frame
         INTERVAL_MS = INTERVALS_MS[speed];
         FADE_MS = FADES_MS[speed];
@@ -178,8 +186,12 @@ public final class AmbientGlow implements Runnable {
 
     @Override
     public void run() {
-        if (!mRunning || !com.newtube.mobile.dsp.DspLifecycle.isUiActive()) {
+        if (!renderingLegacy()) { // runtime style switch: stop immediately, no further frames
+            stop();
             return;
+        }
+        if (!mRunning || !com.newtube.mobile.dsp.DspLifecycle.isUiActive()) {
+            return; // hidden/screen-off/background simply pause scheduling until start/active
         }
         boolean fill = mFillHost != null && mFillHost.isShown();
         boolean side = mSideHost != null && mSideHost.isShown();

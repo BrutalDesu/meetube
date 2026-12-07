@@ -702,8 +702,9 @@ final class MeeTuneMiniPill {
         mNext.setScaleY(1f - 0.3f * gone);
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             float blur = 10 * mDp * gone;
-            mNext.setRenderEffect(blur < 0.5f ? null
-                    : android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.DECAL));
+            boolean legacy = com.newtube.mobile.ui.common.VisualEffectsStyle.isLegacyGlassGlow(mActivity);
+            mNext.setRenderEffect(legacy && blur >= 0.5f
+                    ? android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.DECAL) : null);
         }
         android.view.ViewGroup.MarginLayoutParams next = (android.view.ViewGroup.MarginLayoutParams) mNext.getLayoutParams();
         int room = -Math.round(44 * mDp * f);
