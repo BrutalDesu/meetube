@@ -344,4 +344,38 @@ public final class MeetubeNative {
 
     @Nullable
     public static native byte[] nativeExtractAudioArtwork(String filePath);
+
+    // -------------------------------------------------------------------------
+    // Native Master DSP Chain (Media3 AudioTrack parity: BS2B + IR + LUFS)
+    // -------------------------------------------------------------------------
+
+    public static native long nativeMasterCreate(int sampleRate, int channels);
+
+    public static native void nativeMasterDestroy(long handle);
+
+    public static native void nativeMasterConfigure(long handle, int sampleRate, int channels);
+
+    public static native void nativeMasterReset(long handle);
+
+    public static native void nativeMasterSetBs2b(long handle, int mode);
+
+    public static native void nativeMasterSetLufs(long handle, boolean enabled, double targetLufs);
+
+    public static native boolean nativeMasterLoadIrWav(long handle, byte[] wavBytes);
+
+    public static native void nativeMasterSetIrParams(long handle, boolean enabled, double wetMix);
+
+    public static native void nativeMasterClearIr(long handle);
+
+    public static native int nativeMasterProcessDirect(
+            long handle,
+            ByteBuffer input, int inPos, int inLenBytes,
+            ByteBuffer output, int outPos, int outCapBytes,
+            boolean isFloat);
+
+    public static native int nativeMasterProcessBytes(
+            long handle,
+            byte[] input, int inLenBytes,
+            byte[] output,
+            boolean isFloat);
 }

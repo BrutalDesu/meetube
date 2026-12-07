@@ -12,12 +12,18 @@ mod android_impl {
     pub const AAUDIO_UNSPECIFIED: i32 = 0;
     pub const AAUDIO_FORMAT_PCM_FLOAT: i32 = 2;
     pub const AAUDIO_SHARING_MODE_SHARED: i32 = 1;
+    pub const AAUDIO_PERFORMANCE_MODE_NONE: i32 = 10;
+    #[allow(dead_code)]
     pub const AAUDIO_PERFORMANCE_MODE_LOW_LATENCY: i32 = 12;
     pub const AAUDIO_USAGE_MEDIA: i32 = 1;
     pub const AAUDIO_CONTENT_TYPE_MUSIC: i32 = 2;
     pub const AAUDIO_CALLBACK_RESULT_CONTINUE: i32 = 0;
     pub const AAUDIO_CALLBACK_RESULT_STOP: i32 = 1;
+    pub const AAUDIO_ERROR_INVALID_STATE: i32 = -895;
     pub const AAUDIO_ERROR_DISCONNECTED: i32 = -899;
+    pub const AAUDIO_STREAM_STATE_STARTING: i32 = 3;
+    pub const AAUDIO_STREAM_STATE_STARTED: i32 = 4;
+    pub const AAUDIO_STREAM_STATE_PAUSING: i32 = 5;
 
     #[repr(C)]
     pub struct AAudioStreamBuilder {
@@ -69,6 +75,7 @@ mod android_impl {
         stream_get_frames_per_burst: unsafe extern "C" fn(*mut AAudioStream) -> i32,
         stream_set_buffer_size_in_frames: unsafe extern "C" fn(*mut AAudioStream, i32) -> i32,
         stream_get_device_id: unsafe extern "C" fn(*mut AAudioStream) -> i32,
+        stream_get_state: Option<unsafe extern "C" fn(*mut AAudioStream) -> i32>,
     }
 
     unsafe impl Sync for AAudioApi {}
@@ -125,6 +132,7 @@ mod android_impl {
                     b"AAudioStream_setBufferSizeInFrames\0",
                 )?,
                 stream_get_device_id: sym(lib, b"AAudioStream_getDeviceId\0")?,
+                stream_get_state: sym(lib, b"AAudioStream_getState\0"),
             })
         })
         .as_ref()
@@ -257,7 +265,8 @@ mod android_impl {
                 (api.builder_set_channel_count)(builder, 2);
                 (api.builder_set_format)(builder, AAUDIO_FORMAT_PCM_FLOAT);
                 (api.builder_set_sharing_mode)(builder, AAUDIO_SHARING_MODE_SHARED);
-                (api.builder_set_performance_mode)(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+                // Normal media performance mode avoids ultra-tiny scheduler-sensitive HAL bursts during screen/GC/BT activity.
+                (api.builder_set_performance_mode)(builder, AAUDIO_PERFORMANCE_MODE_NONE);
                 if let Some(f) = api.builder_set_usage {
                     f(builder, AAUDIO_USAGE_MEDIA);
                 }
@@ -283,7 +292,7 @@ mod android_impl {
                     (api.builder_set_sharing_mode)(fallback_builder, AAUDIO_SHARING_MODE_SHARED);
                     (api.builder_set_performance_mode)(
                         fallback_builder,
-                        AAUDIO_PERFORMANCE_MODE_LOW_LATENCY,
+                        AAUDIO_PERFORMANCE_MODE_NONE,
                     );
                     if let Some(f) = api.builder_set_usage {
                         f(fallback_builder, AAUDIO_USAGE_MEDIA);
@@ -312,8 +321,8 @@ mod android_impl {
                 let actual_ch = (api.stream_get_channel_count)(stream).max(1);
                 let actual_dev = (api.stream_get_device_id)(stream);
                 let burst = (api.stream_get_frames_per_burst)(stream).max(64);
-                // 2x burst for glitch-free low-latency Hi-Res mix
-                (api.stream_set_buffer_size_in_frames)(stream, burst * 2);
+                // 4x burst (min 2048 frames ≈ 42 ms) eliminates HAL XRuns on mid-range & wireless routes.
+                (api.stream_set_buffer_size_in_frames)(stream, (burst * 4).max(2048));
 
                 ctx.sample_rate.store(actual_rate, Ordering::Release);
                 ctx.channels.store(actual_ch, Ordering::Release);
@@ -386,9 +395,33 @@ mod android_impl {
                 return Self::open_stream_internal(&self.ctx, self.ctx_raw);
             }
             if let Some(api) = api() {
+                if let Some(get_state) = api.stream_get_state {
+                    let mut st = unsafe { get_state(current) };
+                    if st == AAUDIO_STREAM_STATE_STARTING || st == AAUDIO_STREAM_STATE_STARTED {
+                        return true;
+                    }
+                    // Wait briefly if the HAL is finishing a transition into PAUSED before restarting.
+                    if st == AAUDIO_STREAM_STATE_PAUSING {
+                        for _ in 0..5 {
+                            std::thread::sleep(std::time::Duration::from_millis(8));
+                            st = unsafe { get_state(current) };
+                            if st != AAUDIO_STREAM_STATE_PAUSING {
+                                break;
+                            }
+                        }
+                    }
+                }
                 let res = unsafe { (api.stream_request_start)(current) };
                 if res == AAUDIO_OK {
                     return true;
+                }
+                if res == AAUDIO_ERROR_INVALID_STATE {
+                    if let Some(get_state) = api.stream_get_state {
+                        let st = unsafe { get_state(current) };
+                        if st == AAUDIO_STREAM_STATE_STARTING || st == AAUDIO_STREAM_STATE_STARTED {
+                            return true;
+                        }
+                    }
                 }
                 Self::close_stream_internal(&self.ctx);
                 return Self::open_stream_internal(&self.ctx, self.ctx_raw);
@@ -411,13 +444,12 @@ mod android_impl {
 
         pub fn route_device(&self, requested_rate: i32, device_id: i32) {
             let _lock = self.lifecycle_lock.lock();
-            self.ctx
-                .requested_rate
-                .store(requested_rate.max(0), Ordering::Release);
-            self.ctx
-                .requested_device_id
-                .store(device_id.max(0), Ordering::Release);
-            if !self.ctx.stream_ptr.load(Ordering::Acquire).is_null() {
+            let req_rate = requested_rate.max(0);
+            let req_dev = device_id.max(0);
+            let old_rate = self.ctx.requested_rate.swap(req_rate, Ordering::AcqRel);
+            let old_dev = self.ctx.requested_device_id.swap(req_dev, Ordering::AcqRel);
+            let has_stream = !self.ctx.stream_ptr.load(Ordering::Acquire).is_null();
+            if has_stream && (old_rate != req_rate || old_dev != req_dev) {
                 Self::close_stream_internal(&self.ctx);
                 Self::open_stream_internal(&self.ctx, self.ctx_raw);
             }

@@ -590,12 +590,42 @@ public final class RustAudioEngine {
     }
 
     public void setDeckPlaying(int deck, boolean playing) {
-        if (mHandle != 0) {
-            MeetubeNative.nativeEngineSetDeckPlaying(mHandle, deck & 1, playing);
-            if ((deck & 1) == mActiveDeck && !mDirectActive) {
-                MeetubeNative.nativeEngineSetMasterPlaying(mHandle, playing);
+        long h = mHandle;
+        if (h == 0) return;
+        int d = deck & 1;
+        MeetubeNative.nativeEngineSetDeckPlaying(h, d, playing);
+        if (mDirectActive) return;
+        if (playing) {
+            if (d == mActiveDeck) {
+                MeetubeNative.nativeEngineSetMasterPlaying(h, true);
+            }
+            return;
+        }
+        // Only pause the shared AAudio master output if native confirms this exact deck is active and NOT mid-crossfade.
+        synchronized (mStatusLongs) {
+            MeetubeNative.nativeEnginePollStatus(h, mStatusLongs, mStatusDoubles);
+            int nativeActive = ((int) mStatusLongs[0]) & 1;
+            boolean mixActive = mStatusLongs[1] != 0;
+            mActiveDeck = nativeActive;
+            if (!mixActive && d == nativeActive) {
+                MeetubeNative.nativeEngineSetMasterPlaying(h, false);
             }
         }
+    }
+
+    public void promoteHandoff(int newActiveDeck) {
+        int d = newActiveDeck & 1;
+        mActiveDeck = d;
+        mDirectActive = false;
+        mFeederDeckMask |= (1 << d);
+        mFeederActive = true;
+        long h = ensureHandle(mAppContext);
+        if (h != 0) {
+            MeetubeNative.nativeEngineSetDeckPlaying(h, d, true);
+            MeetubeNative.nativeEngineSetMasterPlaying(h, true);
+            MeetubeNative.nativeEngineStartOutput(h, mPreferredRateHz, mPreferredDeviceId);
+        }
+        ensurePolling(true);
     }
 
     // -------------------------------------------------------------------------
@@ -685,6 +715,7 @@ public final class RustAudioEngine {
         if (h == 0) return null;
         synchronized (mStatusLongs) {
             MeetubeNative.nativeEnginePollStatus(h, mStatusLongs, mStatusDoubles);
+            mActiveDeck = ((int) mStatusLongs[0]) & 1;
             return new MixSnapshot(mStatusLongs, mStatusDoubles);
         }
     }

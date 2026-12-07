@@ -31,7 +31,9 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     private boolean mIsFloat = true;
     private long mFramesFed;
     private long mBaseAnchorUs;
+    private long mOutputStreamOffsetUs;
     private volatile boolean mNeedAnchorSync;
+    private volatile boolean mFlushAnchorPending;
     private boolean mEosSent;
     private boolean mPlaying;
     private PlaybackParameters mPlaybackParams = PlaybackParameters.DEFAULT;
@@ -74,6 +76,7 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
             mFramesFed = 0;
             mBaseAnchorUs = 0;
             mNeedAnchorSync = true;
+            mFlushAnchorPending = false;
             mEosSent = false;
             RustAudioEngine.get().setFeederDeckActive(mResolvedDeck, true);
             RustAudioEngine.get().openPcmFeeder(
@@ -106,7 +109,7 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
         mPlaying = true;
         if (mFeedingRust) {
             RustAudioEngine eng = RustAudioEngine.get();
-            if (mConfiguredDeck < 0 || mResolvedDeck == eng.getActiveDeck()) {
+            if (mResolvedDeck == eng.getActiveDeck()) {
                 eng.setDeckPlaying(mResolvedDeck, true);
             }
             return;
@@ -119,7 +122,7 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
         mPlaying = false;
         if (mFeedingRust) {
             RustAudioEngine eng = RustAudioEngine.get();
-            if (mConfiguredDeck < 0 || mResolvedDeck == eng.getActiveDeck()) {
+            if (mResolvedDeck == eng.getActiveDeck()) {
                 eng.setDeckPlaying(mResolvedDeck, false);
             }
             return;
@@ -148,12 +151,13 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
             return false;
         }
         if (mNeedAnchorSync || mFramesFed == 0) {
-            long newAnchorUs = Math.max(0L, presentationTimeUs);
-            if (mNeedAnchorSync && newAnchorUs > 0) {
-                eng.flushPcmFeeder(mResolvedDeck, newAnchorUs / 1000L);
+            long mediaPtsUs = toMediaPtsUs(presentationTimeUs, mOutputStreamOffsetUs);
+            if ((mNeedAnchorSync || mFlushAnchorPending) && mediaPtsUs > 0) {
+                eng.flushPcmFeeder(mResolvedDeck, mediaPtsUs / 1000L);
             }
-            mBaseAnchorUs = newAnchorUs;
+            mBaseAnchorUs = mediaPtsUs;
             mNeedAnchorSync = false;
+            mFlushAnchorPending = false;
         }
         int pushedFrames = eng.pushPcm(mResolvedDeck, buffer, mChannels, mIsFloat);
         if (pushedFrames <= 0) {
@@ -194,20 +198,38 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     @Override
     public long getCurrentPositionUs(boolean sourceEnded) {
         if (mFeedingRust) {
-            long bufferedUs = RustAudioEngine.get().deckBufferedMs(mResolvedDeck) * 1000L;
-            long fedUs = (mFramesFed * 1_000_000L) / Math.max(1, mSampleRate);
-            return mBaseAnchorUs + Math.max(0L, fedUs - bufferedUs);
+            return computePositionUs(mNeedAnchorSync, mFramesFed, mSampleRate,
+                    mOutputStreamOffsetUs, mBaseAnchorUs,
+                    RustAudioEngine.get().deckBufferedMs(mResolvedDeck));
         }
         return super.getCurrentPositionUs(sourceEnded);
+    }
+
+    static long toMediaPtsUs(long presentationTimeUs, long outputStreamOffsetUs) {
+        return presentationTimeUs >= outputStreamOffsetUs
+                ? (presentationTimeUs - outputStreamOffsetUs)
+                : Math.max(0L, presentationTimeUs);
+    }
+
+    static long computePositionUs(boolean needAnchorSync, long framesFed, int sampleRate,
+            long outputStreamOffsetUs, long mediaAnchorUs, long deckBufferedMs) {
+        if (needAnchorSync || framesFed <= 0) {
+            return CURRENT_POSITION_NOT_SET;
+        }
+        long bufferedUs = Math.max(0L, deckBufferedMs) * 1000L;
+        long fedUs = (framesFed * 1_000_000L) / Math.max(1, sampleRate);
+        return outputStreamOffsetUs + mediaAnchorUs + Math.max(0L, fedUs - bufferedUs);
     }
 
     @Override
     public void flush() {
         if (mFeedingRust) {
             mFramesFed = 0;
+            mBaseAnchorUs = 0;
             mNeedAnchorSync = true;
+            mFlushAnchorPending = true;
             mEosSent = false;
-            RustAudioEngine.get().flushPcmFeeder(mResolvedDeck, mBaseAnchorUs / 1000L);
+            RustAudioEngine.get().flushPcmFeeder(mResolvedDeck, 0L);
             return;
         }
         super.flush();
@@ -216,13 +238,37 @@ public final class RustFeederAudioSink extends ForwardingAudioSink {
     @Override
     public void reset() {
         mPlaying = false;
+        mFramesFed = 0;
+        mBaseAnchorUs = 0;
+        mNeedAnchorSync = true;
+        mFlushAnchorPending = false;
+        mEosSent = false;
         if (mFeedingRust) {
             mFeedingRust = false;
             RustAudioEngine eng = RustAudioEngine.get();
-            eng.setDeckPlaying(mResolvedDeck, false);
+            if (mResolvedDeck == eng.getActiveDeck()) {
+                eng.setDeckPlaying(mResolvedDeck, false);
+            }
             eng.setFeederDeckActive(mResolvedDeck, false);
         }
         super.reset();
+    }
+
+    @Override
+    public void handleDiscontinuity() {
+        if (mFeedingRust) {
+            mFramesFed = 0;
+            mBaseAnchorUs = 0;
+            mNeedAnchorSync = true;
+            return;
+        }
+        super.handleDiscontinuity();
+    }
+
+    @Override
+    public void setOutputStreamOffsetUs(long outputStreamOffsetUs) {
+        mOutputStreamOffsetUs = Math.max(0L, outputStreamOffsetUs);
+        super.setOutputStreamOffsetUs(outputStreamOffsetUs);
     }
 
     @Override

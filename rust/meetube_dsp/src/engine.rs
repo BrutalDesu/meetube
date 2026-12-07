@@ -20,6 +20,7 @@ pub struct DeckSlot {
     pub ring: Arc<SpscRingBuffer>,
     pub meta: Arc<DeckMetadata>,
     pub onsets: Arc<Mutex<OnsetsTracker>>,
+    pub cached_beats: Mutex<Option<DeckBeatInfo>>,
     pub playing: AtomicBool,
     pub tempo_ratio_bits: AtomicU64,
     decoder_ctrl: Mutex<Option<DecoderHandle>>,
@@ -63,6 +64,7 @@ impl DeckSlot {
             ring: Arc::new(SpscRingBuffer::new()),
             meta: Arc::new(DeckMetadata::new()),
             onsets: Arc::new(Mutex::new(OnsetsTracker::new(48_000))),
+            cached_beats: Mutex::new(None),
             playing: AtomicBool::new(false),
             tempo_ratio_bits: AtomicU64::new(1.0f64.to_bits()),
             decoder_ctrl: Mutex::new(None),
@@ -92,6 +94,9 @@ impl DeckSlot {
         self.ring.hard_reset(48_000, 0);
         if let Ok(mut t) = self.onsets.lock() {
             *t = OnsetsTracker::new(48_000);
+        }
+        if let Ok(mut cb) = self.cached_beats.lock() {
+            *cb = None;
         }
 
         let stop = Arc::new(AtomicBool::new(false));
@@ -191,13 +196,22 @@ impl DeckSlot {
             silence_end_ms: if sil_end > 0 { sil_end } else { dur },
             duration_ms: dur,
         };
-        if let Ok(t) = self.onsets.lock() {
-            if let Some(res) = t.analyze(0.0) {
+        if let Ok(mut t) = self.onsets.try_lock() {
+            if let Some(res) = t.analyze_cached(0.0) {
                 if res.period_ms > 0.0 {
                     info.bpm = 60_000.0 / res.period_ms;
                     info.first_beat_ms = res.first_ms;
                     info.strength = res.strength;
                 }
+            }
+            if let Ok(mut cb) = self.cached_beats.try_lock() {
+                *cb = Some(info);
+            }
+            return info;
+        }
+        if let Ok(cb) = self.cached_beats.try_lock() {
+            if let Some(prev) = *cb {
+                return prev;
             }
         }
         info
@@ -729,6 +743,9 @@ impl DualDeckEngine {
         if let Ok(mut t) = slot.onsets.lock() {
             *t = OnsetsTracker::new(sr);
         }
+        if let Ok(mut cb) = slot.cached_beats.lock() {
+            *cb = None;
+        }
         if auto_play {
             let mut m = self.core.master.lock().unwrap_or_else(|e| e.into_inner());
             m.mix = MixProgress::idle();
@@ -1101,5 +1118,179 @@ impl DualDeckEngine {
             lufs_gain_db: m.lufs.current_gain_db(),
             aaudio_open: self.aaudio.is_open(),
         }
+    }
+}
+
+/// Standalone 64-bit native Rust DSP master chain (BS2B Crossfeed -> Partitioned FFT IR Convolver
+/// -> ITU-R BS.1770 LUFS True-Peak Normalizer -> Soft Limiter) used on Media3 `AudioTrack`
+/// playback (YouTube video & Music Video Songs) so it shares identical DSP with `DualDeckEngine`.
+pub struct MasterChainProcessor {
+    sample_rate: i32,
+    channels: usize,
+    bs2b: Bs2bFilter,
+    convolver: IrConvolver,
+    lufs: LufsNormalizer,
+    scratch_f64: Vec<f64>,
+}
+
+impl MasterChainProcessor {
+    pub fn new(sample_rate: i32, channels: i32) -> Self {
+        let sr = sample_rate.clamp(8_000, 384_000);
+        let ch = channels.clamp(1, 8) as usize;
+        Self {
+            sample_rate: sr,
+            channels: ch,
+            bs2b: Bs2bFilter::new(sr),
+            convolver: IrConvolver::new(),
+            lufs: LufsNormalizer::new(sr),
+            scratch_f64: Vec::new(),
+        }
+    }
+
+    pub fn configure(&mut self, sample_rate: i32, channels: i32) {
+        let sr = sample_rate.clamp(8_000, 384_000);
+        let ch = channels.clamp(1, 8) as usize;
+        if self.sample_rate != sr {
+            self.sample_rate = sr;
+            let mode = self.bs2b.mode();
+            self.bs2b.configure(sr, mode);
+            self.lufs.configure(sr);
+        }
+        self.channels = ch;
+    }
+
+    pub fn reset(&mut self) {
+        self.bs2b.reset();
+        self.convolver.reset();
+        self.lufs.reset();
+    }
+
+    pub fn set_bs2b(&mut self, mode: Bs2bMode) {
+        self.bs2b.configure(self.sample_rate, mode);
+    }
+
+    pub fn set_lufs(&mut self, enabled: bool, target_lufs: f64) {
+        self.lufs.set_enabled(enabled);
+        self.lufs.set_target_lufs(target_lufs);
+    }
+
+    pub fn load_ir_wav(&mut self, wav_bytes: &[u8]) -> bool {
+        let mut next = IrConvolver::new();
+        if !next.load_wav_bytes(wav_bytes) {
+            return false;
+        }
+        next.set_enabled(true);
+        next.set_wet_mix(self.convolver.wet_mix());
+        self.convolver = next;
+        true
+    }
+
+    pub fn set_ir_params(&mut self, enabled: bool, wet_mix: f64) {
+        self.convolver.set_enabled(enabled);
+        self.convolver.set_wet_mix(wet_mix);
+    }
+
+    pub fn clear_ir(&mut self) {
+        self.convolver.clear_ir();
+    }
+
+    #[inline]
+    pub fn is_bypassed(&self) -> bool {
+        self.bs2b.mode() == Bs2bMode::Off
+            && !self.convolver.is_active()
+            && !self.lufs.is_enabled()
+    }
+
+    fn process_frames_in_place(&mut self, buf: &mut [f64], frames: usize) {
+        let ch = self.channels;
+        if ch == 1 {
+            for f in 0..frames {
+                let s = buf[f];
+                let [b_l, b_r] = self.bs2b.process_sample(s, s);
+                let [c_l, c_r] = self.convolver.process_sample(b_l, b_r);
+                let [n_l, n_r] = self.lufs.process_sample(c_l, c_r);
+                buf[f] = soft_limit(0.5 * (n_l + n_r));
+            }
+            return;
+        }
+        for f in 0..frames {
+            let base = f * ch;
+            let [b_l, b_r] = self.bs2b.process_sample(buf[base], buf[base + 1]);
+            let [c_l, c_r] = self.convolver.process_sample(b_l, b_r);
+            let [n_l, n_r] = self.lufs.process_sample(c_l, c_r);
+            buf[base] = soft_limit(n_l);
+            buf[base + 1] = soft_limit(n_r);
+            for c in 2..ch {
+                buf[base + c] = soft_limit(buf[base + c]);
+            }
+        }
+    }
+
+    pub fn process_f32_bytes(&mut self, input_bytes: &[u8], output_bytes: &mut [u8]) -> usize {
+        let ch = self.channels.max(1);
+        let samples = input_bytes.len() / 4;
+        let frames = samples / ch;
+        if frames == 0 || output_bytes.len() < frames * ch * 4 {
+            return 0;
+        }
+        let byte_len = frames * ch * 4;
+        if self.is_bypassed() {
+            for i in 0..(frames * ch) {
+                let raw = f32::from_le_bytes([
+                    input_bytes[i * 4],
+                    input_bytes[i * 4 + 1],
+                    input_bytes[i * 4 + 2],
+                    input_bytes[i * 4 + 3],
+                ]);
+                let out_s = if raw.is_finite() { raw } else { 0.0 };
+                output_bytes[i * 4..i * 4 + 4].copy_from_slice(&out_s.to_le_bytes());
+            }
+            return byte_len;
+        }
+        let mut buf = std::mem::take(&mut self.scratch_f64);
+        buf.resize(frames * ch, 0.0);
+        for (i, dst) in buf.iter_mut().enumerate() {
+            let raw = f32::from_le_bytes([
+                input_bytes[i * 4],
+                input_bytes[i * 4 + 1],
+                input_bytes[i * 4 + 2],
+                input_bytes[i * 4 + 3],
+            ]);
+            *dst = if raw.is_finite() { raw as f64 } else { 0.0 };
+        }
+        self.process_frames_in_place(&mut buf, frames);
+        for (i, &v) in buf.iter().enumerate() {
+            let s = if v.is_finite() { (v as f32).clamp(-1.0, 1.0) } else { 0.0 };
+            output_bytes[i * 4..i * 4 + 4].copy_from_slice(&s.to_le_bytes());
+        }
+        self.scratch_f64 = buf;
+        byte_len
+    }
+
+    pub fn process_i16_bytes(&mut self, input_bytes: &[u8], output_bytes: &mut [u8]) -> usize {
+        let ch = self.channels.max(1);
+        let samples = input_bytes.len() / 2;
+        let frames = samples / ch;
+        if frames == 0 || output_bytes.len() < frames * ch * 2 {
+            return 0;
+        }
+        let byte_len = frames * ch * 2;
+        if self.is_bypassed() {
+            output_bytes[..byte_len].copy_from_slice(&input_bytes[..byte_len]);
+            return byte_len;
+        }
+        let mut buf = std::mem::take(&mut self.scratch_f64);
+        buf.resize(frames * ch, 0.0);
+        for (i, dst) in buf.iter_mut().enumerate() {
+            let s = i16::from_le_bytes([input_bytes[i * 2], input_bytes[i * 2 + 1]]);
+            *dst = (s as f64) / 32768.0;
+        }
+        self.process_frames_in_place(&mut buf, frames);
+        for (i, &v) in buf.iter().enumerate() {
+            let scaled = (v * 32767.0).clamp(-32768.0, 32767.0).round() as i16;
+            output_bytes[i * 2..i * 2 + 2].copy_from_slice(&scaled.to_le_bytes());
+        }
+        self.scratch_f64 = buf;
+        byte_len
     }
 }

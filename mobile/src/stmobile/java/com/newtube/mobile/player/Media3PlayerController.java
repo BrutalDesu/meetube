@@ -77,11 +77,13 @@ public class Media3PlayerController implements Player.Listener {
     private DefaultTrackSelector mTrackSelector;
     private Media3NextPreloader mNextPreloader;
     private ExoPlayer mPlayer;
+    private volatile boolean mTrackSwitching;
     private WeakReference<Video> mVideo;
     private boolean mOnSourceChanged;
     private boolean mIsEnded;
     @Nullable private com.newtube.mobile.dsp.RustFeederAudioSink mRustSink;
     @Nullable private ExoPlayer mAdoptedDashPlayer;
+    private boolean mAdoptedHandoffInProgress;
     private volatile boolean mRustDirectActive;
     private volatile boolean mRustPreparedFired;
     private volatile boolean mRustPlaying;
@@ -103,7 +105,7 @@ public class Media3PlayerController implements Player.Listener {
             DiscordPresence.update(mContext, Media3PlayerController.this);
             if (isPlaying) {
                 mEventListener.onPlay();
-            } else {
+            } else if (!mAdoptedDashPlayer.getPlayWhenReady()) {
                 mEventListener.onPause();
             }
         }
@@ -794,10 +796,11 @@ public class Media3PlayerController implements Player.Listener {
         stopSwitchFade();
         disarmRepoint();
         mPendingOpen = null;
-        if (mPlayer != null && mPlayer.getMediaItemCount() > 0) {
-            mPlayer.stop();
-            mPlayer.clearMediaItems();
-        }
+        com.newtube.mobile.dsp.RustAudioEngine eng = com.newtube.mobile.dsp.RustAudioEngine.get();
+        com.newtube.mobile.dsp.RustAudioEngine.MixSnapshot snap = eng.getMixSnapshot();
+        int targetDeck = snap != null ? snap.activeDeck : eng.getActiveDeck();
+        eng.promoteHandoff(targetDeck);
+
         mVideo = new java.lang.ref.WeakReference<>(nextVideo);
         mIsEnded = false;
         mOnSourceChanged = false;
@@ -811,11 +814,33 @@ public class Media3PlayerController implements Player.Listener {
             mRustPreparedFired = true;
             mRustPlaying = true;
         }
-        mEventListener.onSourceChanged(nextVideo);
-        mEventListener.onVideoLoaded(nextVideo);
-        if (mOnVideoLoaded != null) {
-            mOnVideoLoaded.run();
+        mTrackSwitching = false;
+
+        // Stop legacy main ExoPlayer AFTER mAdoptedDashPlayer & eng.promoteHandoff are live so its sink/listeners never pause the new deck.
+        if (mPlayer != null && mPlayer.getMediaItemCount() > 0) {
+            mPlayer.stop();
+            mPlayer.clearMediaItems();
         }
+        if (mAdoptedDashPlayer != null) {
+            mAdoptedDashPlayer.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true);
+            mAdoptedDashPlayer.setPlayWhenReady(true);
+        }
+
+        mAdoptedHandoffInProgress = true;
+        try {
+            mEventListener.onPlay();
+            mEventListener.onSourceChanged(nextVideo);
+            mEventListener.onVideoLoaded(nextVideo);
+            if (mOnVideoLoaded != null) {
+                mOnVideoLoaded.run();
+            }
+        } finally {
+            mAdoptedHandoffInProgress = false;
+        }
+        if (mAdoptedDashPlayer != null) {
+            mAdoptedDashPlayer.setPlayWhenReady(true);
+        }
+        eng.promoteHandoff(targetDeck);
         UsageStats.videoOpened(true);
         DiscordPresence.update(mContext, this);
         mEventListener.onPlay();
@@ -889,6 +914,7 @@ public class Media3PlayerController implements Player.Listener {
         }
         mLastPrepareMs = System.currentTimeMillis();
         mFocusGraceUsed = false;
+        mTrackSwitching = true;
 
         NetPath.logPrepare(getVideoId(), netPathType); // NetPath milestone 3: source prepared
     }
@@ -1035,18 +1061,35 @@ public class Media3PlayerController implements Player.Listener {
     // Transport
     // ---------------------------------------------------------------------------------
 
+    public boolean isTrackSwitching() {
+        return mAdoptedDashPlayer == null && !mRustDirectActive && (mTrackSwitching || mFadingOut);
+    }
+
     public long getPositionMs() {
         if (mAdoptedDashPlayer != null) {
-            return mAdoptedDashPlayer.getCurrentPosition();
+            long pos = mAdoptedDashPlayer.getCurrentPosition();
+            long dur = mAdoptedDashPlayer.getDuration();
+            if (dur > 0 && dur != C.TIME_UNSET) {
+                pos = Math.min(pos, dur);
+            }
+            return Math.max(0L, pos);
         }
         if (mRustDirectActive) {
-            return com.newtube.mobile.dsp.RustAudioEngine.get().getPositionMs();
+            return Math.max(0L, com.newtube.mobile.dsp.RustAudioEngine.get().getPositionMs());
         }
         if (mPlayer == null) {
             return -1;
         }
+        if (mTrackSwitching || mFadingOut || mPlayer.getMediaItemCount() == 0) {
+            return 0;
+        }
 
-        return mPlayer.getCurrentPosition();
+        long pos = Math.max(0L, mPlayer.getCurrentPosition());
+        long dur = mPlayer.getDuration();
+        if (dur > 0 && dur != C.TIME_UNSET && pos > dur) {
+            pos = dur;
+        }
+        return pos;
     }
 
     /** NEWTUBE(wall-memory): this open's media requests (see PlayerEngine.getForbiddenMediaStartMs). */
@@ -1055,7 +1098,7 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public void setPositionMs(long positionMs) {
-        if (mPlayer == null || positionMs < 0) {
+        if (mAdoptedHandoffInProgress || (mPlayer == null && mAdoptedDashPlayer == null && !mRustDirectActive) || positionMs < 0) {
             return;
         }
         // Scrubs, SponsorBlock/chapter skips, share-link timestamps, live-edge jumps: exact (within
@@ -1091,7 +1134,7 @@ public class Media3PlayerController implements Player.Listener {
      * shows. Live streams and positions at the very end stay exact.
      */
     public void seekToResumePosition(long positionMs) {
-        if (mPlayer == null || positionMs < 0) {
+        if (mAdoptedHandoffInProgress || mPlayer == null || positionMs < 0) {
             return;
         }
         boolean live = mPlayer.isCurrentMediaItemLive()
@@ -1230,7 +1273,7 @@ public class Media3PlayerController implements Player.Listener {
             long dur = com.newtube.mobile.dsp.RustAudioEngine.get().getDurationMs();
             return dur > 0 ? dur : -1;
         }
-        if (mPlayer == null) {
+        if (mPlayer == null || mTrackSwitching || mFadingOut || mPlayer.getMediaItemCount() == 0) {
             return -1;
         }
 
@@ -1256,6 +1299,9 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public void setPlayWhenReady(boolean play) {
+        if (mAdoptedHandoffInProgress && !play) {
+            return;
+        }
         if (mAdoptedDashPlayer != null) {
             mAdoptedDashPlayer.setPlayWhenReady(play);
             com.newtube.mobile.dsp.RustAudioEngine.get().setMasterPlaying(play);
@@ -1355,6 +1401,7 @@ public class Media3PlayerController implements Player.Listener {
     }
 
     public void resetPlayerState() {
+        mTrackSwitching = true;
         if (mAdoptedDashPlayer != null) {
             mAdoptedDashPlayer.removeListener(mAdoptedDashListener);
             mAdoptedDashPlayer.release();
@@ -1709,10 +1756,15 @@ public class Media3PlayerController implements Player.Listener {
      * so the track selector has a single owner for its parameters.
      */
     /** MEETUNE: MeeTune's Streaming quality on a song; a MeeTube video plays with no cap. */
-    public void setMaxAudioBitrate(int bitsPerSecond) {
+    public void setMaxAudioBitrate(int bitsPerSecond, boolean lockTopMusicAudio) {
         if (mTrackAdapter != null) {
+            mTrackAdapter.setLockTopMusicAudio(lockTopMusicAudio);
             mTrackAdapter.setMaxAudioBitrate(bitsPerSecond);
         }
+    }
+
+    public void setMaxAudioBitrate(int bitsPerSecond) {
+        setMaxAudioBitrate(bitsPerSecond, false);
     }
 
     public void setVideoTrackDisabled(boolean disabled) {
@@ -2011,6 +2063,9 @@ public class Media3PlayerController implements Player.Listener {
 
     @Override
     public void onTracksChanged(Tracks tracks) {
+        if (mAdoptedDashPlayer != null || mRustDirectActive) {
+            return;
+        }
         if (tracks.getGroups().isEmpty()) {
             return;
         }
@@ -2043,8 +2098,14 @@ public class Media3PlayerController implements Player.Listener {
 
     @Override
     public void onPlaybackStateChanged(int playbackState) {
+        if (mAdoptedDashPlayer != null || mRustDirectActive) {
+            return;
+        }
         if (mNextPreloader != null) {
             mNextPreloader.update();
+        }
+        if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
+            mTrackSwitching = false;
         }
         if (playbackState == Player.STATE_READY && mResumeSnap.onReady()) {
             // Never snap back once playable (e.g. audio-only playback whose video came back later).
@@ -2055,6 +2116,9 @@ public class Media3PlayerController implements Player.Listener {
 
     @Override
     public void onIsLoadingChanged(boolean isLoading) {
+        if (mAdoptedDashPlayer != null || mRustDirectActive) {
+            return;
+        }
         if (mNextPreloader != null) {
             mNextPreloader.update();
         }
@@ -2062,6 +2126,9 @@ public class Media3PlayerController implements Player.Listener {
 
     @Override
     public void onIsPlayingChanged(boolean isPlaying) {
+        if (mAdoptedDashPlayer != null || mRustDirectActive) {
+            return;
+        }
         if (isPlaying && mFadeInArmed && mSwitchFade == null) {
             mFadeInArmed = false;
             ramp(true, mFadeInMs, null);
@@ -2077,6 +2144,9 @@ public class Media3PlayerController implements Player.Listener {
 
     @Override
     public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+        if (mAdoptedDashPlayer != null || mRustDirectActive) {
+            return;
+        }
         if (mNextPreloader != null) {
             mNextPreloader.update();
         }
@@ -2215,6 +2285,9 @@ public class Media3PlayerController implements Player.Listener {
 
     @Override
     public void onPlayerError(PlaybackException error) {
+        if (mAdoptedDashPlayer != null || mRustDirectActive) {
+            return;
+        }
         if (isKeepCodecReleaseTimeout(error)) {
             // Our own onBackgroundAudio(true) on an IDLE player: media3 turned the late codec
             // release into this error. Nothing was playing and nothing failed to load, so it

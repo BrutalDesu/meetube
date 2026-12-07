@@ -502,6 +502,35 @@ mod tests {
         assert!(tracker.analyze(0.0).is_none());
     }
 
+    #[test]
+    fn beat_tracker_boundary_lengths_and_cached_analysis_never_panic() {
+        let mut tracker = OnsetsTracker::new(48_000);
+        let period = (60.0 / 125.0 * 48_000.0) as usize;
+        // Exact boundary lengths including 1824 onset hops where trailing phase rounding lands at n
+        for n_frames in [1000usize, 1823, 1824, 1825, 2400] {
+            let mut raw = vec![0.01f32; n_frames];
+            let mut low = vec![0.01f32; n_frames];
+            let level = vec![-2.0f32; n_frames];
+            for i in (0..n_frames).step_by(48) {
+                raw[i] = 1.2;
+                low[i] = 0.9;
+            }
+            let _ = crate::beats::analyze_slices(&raw, &low, &level, 0.0);
+        }
+
+        let mut pulse = vec![0.0f32; 48_000 * 19];
+        for (i, s) in pulse.iter_mut().enumerate() {
+            let p = i % period;
+            if p < 2400 {
+                *s = (-(p as f32) / 1000.0).exp() * 0.85;
+            }
+        }
+        tracker.feed_f32(&pulse);
+        let first = tracker.analyze_cached(0.0).expect("beat grid expected");
+        let second = tracker.analyze_cached(0.0).expect("cached beat grid expected");
+        assert!((first.period_ms - second.period_ms).abs() < 1e-6);
+    }
+
     fn make_wav_bytes(sample_rate: u32, channels: u16, pcm_samples: &[i16]) -> Vec<u8> {
         let data_bytes = (pcm_samples.len() * 2) as u32;
         let byte_rate = sample_rate * (channels as u32) * 2;
@@ -793,5 +822,41 @@ mod tests {
         assert!(json.contains("\"sampleRate\":48000"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn master_chain_processor_passes_bypassed_and_applies_bs2b_and_lufs() {
+        use crate::bs2b::Bs2bMode;
+        use crate::engine::MasterChainProcessor;
+
+        let mut chain = MasterChainProcessor::new(48_000, 2);
+        assert!(chain.is_bypassed());
+
+        let frames = 2048usize;
+        let mut in_bytes = vec![0u8; frames * 2 * 4];
+        for f in 0..frames {
+            let l = (0.7 * (2.0 * PI * 220.0 * f as f64 / 48_000.0).sin()) as f32;
+            in_bytes[f * 8..f * 8 + 4].copy_from_slice(&l.to_le_bytes());
+        }
+        let mut out_bytes = vec![0u8; in_bytes.len()];
+        assert_eq!(chain.process_f32_bytes(&in_bytes, &mut out_bytes), in_bytes.len());
+        assert_eq!(out_bytes, in_bytes);
+
+        chain.set_bs2b(Bs2bMode::ChuMoy);
+        chain.set_lufs(true, -16.0);
+        assert!(!chain.is_bypassed());
+        assert_eq!(chain.process_f32_bytes(&in_bytes, &mut out_bytes), in_bytes.len());
+
+        let mut right_rms = 0.0f64;
+        for f in frames / 2..frames {
+            let r = f32::from_le_bytes([
+                out_bytes[f * 8 + 4],
+                out_bytes[f * 8 + 5],
+                out_bytes[f * 8 + 6],
+                out_bytes[f * 8 + 7],
+            ]) as f64;
+            right_rms += r * r;
+        }
+        assert!((right_rms / (frames / 2) as f64).sqrt() > 0.02);
     }
 }

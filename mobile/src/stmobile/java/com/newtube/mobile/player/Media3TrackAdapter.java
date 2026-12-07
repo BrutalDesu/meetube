@@ -48,6 +48,7 @@ public class Media3TrackAdapter {
     private Tracks mTracks = Tracks.EMPTY;
     /** NEWTUBE(mobile): default multi-audio videos to the untranslated ("original") track. */
     private boolean mPreferOriginalAudio;
+    private boolean mLockTopMusicAudio;
     private List<String> mPreferredLanguages = new ArrayList<>();
     private boolean mAutoDubs;
     /**
@@ -119,6 +120,10 @@ public class Media3TrackAdapter {
      * it, and {@link #onSourceChanged} only drops group-bound overrides - so the flag survives an
      * autoplay-advance on the reused selector.
      */
+    void setLockTopMusicAudio(boolean lock) {
+        mLockTopMusicAudio = lock;
+    }
+
     /** MEETUNE: a song's Streaming quality, the most its sound may take ({@code Integer.MAX_VALUE}: no cap). */
     void setMaxAudioBitrate(int bitsPerSecond) {
         if (mTrackSelector.getParameters().maxAudioBitrate != bitsPerSecond) {
@@ -147,6 +152,41 @@ public class Media3TrackAdapter {
             applyOriginalAudioDefault();
         }
         preferPremiumAac(tracks);
+        if (mLockTopMusicAudio && mTargets[FormatItem.TYPE_AUDIO] == null) {
+            pinHighestMusicAudioTrack(tracks);
+        }
+    }
+
+    /** Prevents AdaptiveTrackSelection from downgrading music tracks to 50-70 kbps mid-song when High quality is active. */
+    private void pinHighestMusicAudioTrack(Tracks tracks) {
+        int maxCap = mTrackSelector.getParameters().maxAudioBitrate;
+        if (maxCap != Integer.MAX_VALUE) {
+            return;
+        }
+        TrackLocation best = null;
+        int bestBitrate = -1;
+        boolean bestOrig = false;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_AUDIO) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSupported(i)) continue;
+                androidx.media3.common.Format fmt = group.getTrackFormat(i);
+                String label = Media3FormatConverter.pickLanguage(fmt);
+                int kind = audioKind(label, fmt);
+                if (kind < 0) continue; // never pin descriptive/secondary tracks
+                boolean orig = isOriginalAudio(fmt);
+                int br = fmt.bitrate > 0 ? fmt.bitrate : 0;
+                if (best == null || (orig && !bestOrig) || (orig == bestOrig && br > bestBitrate)) {
+                    best = new TrackLocation(group, i);
+                    bestBitrate = br;
+                    bestOrig = orig;
+                }
+            }
+        }
+        if (best != null && bestBitrate > 0) {
+            mTrackSelector.setParameters(mTrackSelector.buildUponParameters()
+                    .setOverrideForType(new TrackSelectionOverride(best.group.getMediaTrackGroup(), best.trackIndex)));
+        }
     }
 
     /**

@@ -44,6 +44,10 @@ pub struct LufsNormalizer {
     tau_gain_down: f64,
     current_gain: f64,
     prev_sample: [f64; 2],
+    cached_wanted_linear: f64,
+    cached_peak_env: f64,
+    control_countdown: u32,
+    tau_peak_rel: f64,
 }
 
 impl LufsNormalizer {
@@ -61,6 +65,10 @@ impl LufsNormalizer {
             tau_gain_down: 0.0,
             current_gain: 1.0,
             prev_sample: [0.0; 2],
+            cached_wanted_linear: 1.0,
+            cached_peak_env: 0.0,
+            control_countdown: 0,
+            tau_peak_rel: 0.0,
         };
         s.configure(sample_rate);
         s
@@ -92,6 +100,9 @@ impl LufsNormalizer {
         }
         self.mean_square = 0.0;
         self.current_gain = 1.0;
+        self.cached_wanted_linear = 1.0;
+        self.cached_peak_env = 0.0;
+        self.control_countdown = 0;
     }
 
     pub fn configure(&mut self, sample_rate: i32) {
@@ -141,9 +152,13 @@ impl LufsNormalizer {
         self.tau_energy = 1.0 - (-1.0 / (1.5 * fs)).exp();
         self.tau_gain_up = 1.0 - (-1.0 / (1.8 * fs)).exp();
         self.tau_gain_down = 1.0 - (-1.0 / (0.18 * fs)).exp();
+        self.tau_peak_rel = 1.0 - (-1.0 / (0.08 * fs)).exp();
         self.mean_square = 0.0;
         self.current_gain = 1.0;
         self.prev_sample = [0.0; 2];
+        self.cached_wanted_linear = 1.0;
+        self.cached_peak_env = 0.0;
+        self.control_countdown = 0;
     }
 
     pub fn current_lufs(&self) -> f64 {
@@ -175,24 +190,37 @@ impl LufsNormalizer {
             self.mean_square += self.tau_energy * (inst_power - self.mean_square);
         }
 
-        let measured_lufs = self.current_lufs();
-        let wanted_gain_db = if self.mean_square > 1e-9 {
-            (self.target_lufs - measured_lufs).clamp(-18.0, self.max_boost_db)
+        // Update log10/powf gain target once every 64 frames (~1.3 ms) instead of 96k calls/s on the RT thread.
+        if self.control_countdown == 0 {
+            self.control_countdown = 63;
+            let wanted_gain_db = if self.mean_square > 1e-9 {
+                let measured_lufs = self.current_lufs();
+                (self.target_lufs - measured_lufs).clamp(-18.0, self.max_boost_db)
+            } else {
+                0.0
+            };
+            self.cached_wanted_linear = 10.0f64.powf(wanted_gain_db / 20.0);
         } else {
-            0.0
-        };
-        let wanted_linear = 10.0f64.powf(wanted_gain_db / 20.0);
+            self.control_countdown -= 1;
+        }
+        let wanted_linear = self.cached_wanted_linear;
 
-        // Estimate inter-sample peak via Catmull/linear midpoint between consecutive samples (~4x guard)
+        // Smoothed true-peak envelope (fast attack, 80 ms release) avoids sample-by-sample transient chopping.
         let peak_l = l.abs().max(0.5 * (l + self.prev_sample[0]).abs() * 1.15);
         let peak_r = r.abs().max(0.5 * (r + self.prev_sample[1]).abs() * 1.15);
         self.prev_sample[0] = l;
         self.prev_sample[1] = r;
 
         let max_peak = peak_l.max(peak_r);
-        let tp_ceil = 0.89125; // -1.0 dBTP headroom ceiling before soft limiter
-        let safe_gain = if max_peak * wanted_linear > tp_ceil && max_peak > 1e-9 {
-            (tp_ceil / max_peak).min(wanted_linear)
+        if max_peak > self.cached_peak_env {
+            self.cached_peak_env = max_peak;
+        } else {
+            self.cached_peak_env += self.tau_peak_rel * (max_peak - self.cached_peak_env);
+        }
+
+        let tp_ceil = 0.912; // -0.8 dBTP headroom ceiling before downstream soft limiter
+        let safe_gain = if self.cached_peak_env * wanted_linear > tp_ceil && self.cached_peak_env > 1e-9 {
+            (tp_ceil / self.cached_peak_env).min(wanted_linear)
         } else {
             wanted_linear
         };
@@ -203,11 +231,6 @@ impl LufsNormalizer {
             self.tau_gain_up
         };
         self.current_gain += coeff * (safe_gain - self.current_gain);
-        let applied = self.current_gain.min(if max_peak * self.current_gain > tp_ceil && max_peak > 1e-9 {
-            tp_ceil / max_peak
-        } else {
-            self.current_gain
-        });
-        [l * applied, r * applied]
+        [l * self.current_gain, r * self.current_gain]
     }
 }

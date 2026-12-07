@@ -554,6 +554,7 @@ public class Media3PlayerInitializer {
                     .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] {
                             HeadphoneEq.processor(context),
                             ParametricEq.processor(context),
+                            com.newtube.mobile.dsp.RustMasterProcessor.processor(context),
                             // MEETUNE(issue #281): Karaoke, MeeTune songs only
                             com.newtube.mobile.ui.meetune.MeeTuneKaraoke.processor(context),
                             // MEETUNE: stereo balance & 10-band spectrum glow meter on MeeTune songs

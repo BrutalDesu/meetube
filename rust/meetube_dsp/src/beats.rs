@@ -16,6 +16,9 @@ pub fn is_global_beats_active() -> bool {
     GLOBAL_BEATS_ACTIVE.load(Ordering::Relaxed)
 }
 
+const MAX_ONSET_FRAMES: usize = 4500;
+const REANALYZE_STRIDE: usize = 1200;
+
 pub struct OnsetsTracker {
     hop: usize,
     low_alpha: f32,
@@ -29,8 +32,11 @@ pub struct OnsetsTracker {
     pub values: Vec<f32>,
     pub low: Vec<f32>,
     pub level: Vec<f32>,
+    cached_len: usize,
+    cached_result: Option<BeatGridResult>,
 }
 
+#[derive(Clone)]
 pub struct BeatGridResult {
     pub period_ms: f64,
     pub first_ms: f64,
@@ -54,6 +60,8 @@ impl OnsetsTracker {
             values: Vec::with_capacity(4096),
             low: Vec::with_capacity(4096),
             level: Vec::with_capacity(4096),
+            cached_len: 0,
+            cached_result: None,
         }
     }
 
@@ -78,6 +86,9 @@ impl OnsetsTracker {
         let inv_count = 1.0 / (self.count as f64);
         let level = (self.sum * inv_count + 1e-7).ln();
         let low = (self.low_sum * inv_count + 1e-7).ln();
+        if self.values.len() >= MAX_ONSET_FRAMES {
+            return;
+        }
         if let Some(prev) = self.prev {
             let lo_onset = (low - self.prev_low).max(0.0) as f32;
             let all_onset = (level - prev).max(0.0) as f32 + lo_onset;
@@ -93,16 +104,19 @@ impl OnsetsTracker {
     }
 
     pub fn feed_f32(&mut self, samples: &[f32]) {
-        if !self.is_active() {
+        if !self.is_active() || self.values.len() >= MAX_ONSET_FRAMES {
             return;
         }
         for &s in samples {
             self.push_sample(s);
+            if self.values.len() >= MAX_ONSET_FRAMES {
+                break;
+            }
         }
     }
 
     pub fn feed_i16_bytes(&mut self, bytes: &[u8], channels: usize) {
-        if !self.is_active() {
+        if !self.is_active() || self.values.len() >= MAX_ONSET_FRAMES {
             return;
         }
         let ch = channels.max(1);
@@ -117,6 +131,9 @@ impl OnsetsTracker {
                 sum += s as i32;
             }
             self.push_sample(sum as f32 * scale);
+            if self.values.len() >= MAX_ONSET_FRAMES {
+                break;
+            }
             offset += frame_bytes;
         }
     }
@@ -126,6 +143,33 @@ impl OnsetsTracker {
             return None;
         }
         analyze_slices(&self.values, &self.low, &self.level, first_ms)
+    }
+
+    /// Cached O(1) beat analysis capped at 45s of onsets so frequent UI/mix polls never stall
+    /// the main UI thread or hold the onset lock against audio feeders.
+    pub fn analyze_cached(&mut self, first_ms: f64) -> Option<BeatGridResult> {
+        if !self.is_active() {
+            return None;
+        }
+        let n = self.values.len().min(self.low.len()).min(self.level.len());
+        if n < 1000 {
+            return None;
+        }
+        if let Some(ref res) = self.cached_result {
+            if self.cached_len >= MAX_ONSET_FRAMES || n < self.cached_len + REANALYZE_STRIDE {
+                return Some(res.clone());
+            }
+        }
+        let capped = n.min(MAX_ONSET_FRAMES);
+        let res = analyze_slices(
+            &self.values[..capped],
+            &self.low[..capped],
+            &self.level[..capped],
+            first_ms,
+        );
+        self.cached_len = n;
+        self.cached_result = res.clone();
+        res
     }
 }
 
@@ -177,40 +221,50 @@ pub fn analyze_slices(
 
     let min_lag = (60_000.0 / MAX_BPM / HOP_MS as f64).floor() as usize;
     let max_lag = (60_000.0 / MIN_BPM / HOP_MS as f64).ceil() as usize;
-    let ac_len = 2 * max_lag + 3;
+    let ac_len = (2 * max_lag + 3).min(n);
     let mut ac = vec![0.0f64; ac_len];
     for lag in (min_lag.saturating_sub(1))..ac_len {
         let mut s = 0.0f64;
         for i in lag..n {
             s += (o[i] as f64) * (o[i - lag] as f64);
         }
-        ac[lag] = s / ((n - lag) as f64);
+        ac[lag] = s / ((n - lag).max(1) as f64);
     }
 
     let mut score = vec![0.0f64; max_lag + 2];
     let mut best: isize = -1;
     let ln2 = 2.0f64.ln();
-    for lag in (min_lag.saturating_sub(1))..=(max_lag + 1) {
+    for lag in (min_lag.saturating_sub(1))..=(max_lag + 1).min(score.len().saturating_sub(1)) {
+        if lag == 0 || lag >= ac.len() {
+            continue;
+        }
         let bpm = 60_000.0 / ((lag * HOP_MS) as f64);
         let octaves = (bpm / 120.0).ln() / ln2;
-        score[lag] = (ac[lag] + 0.5 * ac[2 * lag]) * (-0.5 * octaves * octaves).exp();
+        let harmonic = ac.get(2 * lag).copied().unwrap_or(0.0);
+        score[lag] = (ac[lag] + 0.5 * harmonic) * (-0.5 * octaves * octaves).exp();
         if lag >= min_lag && lag <= max_lag && (best < 0 || score[lag] > score[best as usize]) {
             best = lag as isize;
         }
     }
-    let best_u = best as usize;
+    if best < 1 {
+        return None;
+    }
+    let best_u = (best as usize).clamp(1, score.len().saturating_sub(2));
     let mut period = best_u as f64 + parabola(score[best_u - 1], score[best_u], score[best_u + 1]);
+    if !period.is_finite() || period < 2.0 {
+        return None;
+    }
 
     let mut best_phase = 0.0f64;
     let mut best_sum = -1.0f64;
     let mut all_sums = 0.0f64;
-    let phases = period.ceil() as usize;
+    let phases = (period.ceil() as usize).max(1);
     for phase in 0..phases {
         let mut s = 0.0f64;
         let mut t = phase as f64;
         while t < n as f64 {
-            let idx = (t.round() as usize).min(n - 1);
-            s += o[idx] as f64;
+            let idx = (t.round().max(0.0) as usize).min(n - 1);
+            s += o.get(idx).copied().unwrap_or(0.0) as f64;
             t += period;
         }
         all_sums += s;
@@ -219,7 +273,11 @@ pub fn analyze_slices(
             best_phase = phase as f64;
         }
     }
-    let strength = best_sum / (all_sums / phases as f64);
+    let strength = if all_sums > 0.0 {
+        best_sum / (all_sums / phases as f64)
+    } else {
+        0.0
+    };
 
     let mut sw = 0.0f64;
     let mut sk = 0.0f64;
@@ -231,17 +289,18 @@ pub fn analyze_slices(
         let center = best_phase + (k as f64) * period;
         let from = 1isize.max((center - period / 6.0).round() as isize) as usize;
         let to = ((n as isize) - 2).min((center + period / 6.0).round() as isize);
-        if to >= from as isize {
-            let to_u = to as usize;
-            let mut peak = from;
+        if to >= from as isize && (to as usize) + 1 < n {
+            let to_u = (to as usize).min(n - 2);
+            let mut peak = from.min(to_u);
             for j in (from + 1)..=to_u {
-                if o[j] > o[peak] {
+                if o.get(j).copied().unwrap_or(0.0) > o.get(peak).copied().unwrap_or(0.0) {
                     peak = j;
                 }
             }
-            if o[peak] > 0.0 {
-                let j_ref = peak as f64 + parabola(o[peak - 1] as f64, o[peak] as f64, o[peak + 1] as f64);
-                let wk = o[peak] as f64;
+            let p_val = o.get(peak).copied().unwrap_or(0.0);
+            if p_val > 0.0 && peak >= 1 && peak + 1 < n {
+                let j_ref = peak as f64 + parabola(o[peak - 1] as f64, p_val as f64, o[peak + 1] as f64);
+                let wk = p_val as f64;
                 let kf = k as f64;
                 sw += wk;
                 sk += wk * kf;
@@ -253,25 +312,35 @@ pub fn analyze_slices(
         k += 1;
     }
     let denom = sw * skk - sk * sk;
-    if denom > 0.0 {
+    if denom > 0.0 && sw > 0.0 {
         let slope = (sw * skj - sk * sj) / denom;
-        if (slope / period - 1.0).abs() < 0.03 {
-            period = slope;
-            best_phase = (sj - slope * sk) / sw;
+        if slope.is_finite() && (slope / period - 1.0).abs() < 0.03 && slope >= 2.0 {
+            let cand_phase = (sj - slope * sk) / sw;
+            if cand_phase.is_finite() {
+                period = slope;
+                best_phase = cand_phase;
+            }
         }
     }
 
     let mut bar = [0.0f64; 4];
     let mut kb = 0usize;
     while best_phase + (kb as f64) * period < n as f64 {
-        let at = (best_phase + (kb as f64) * period).round() as isize;
-        let j_lo = 0isize.max(at - 2) as usize;
-        let j_hi = ((n as isize) - 1).min(at + 2) as usize;
-        let mut peak = 0.0f32;
-        for j in j_lo..=j_hi {
-            peak = peak.max(low[j]);
+        let pos = best_phase + (kb as f64) * period;
+        if pos >= -2.0 && pos.is_finite() {
+            let at = pos.round() as isize;
+            let j_lo = 0isize.max(at - 2).min((n as isize) - 1) as usize;
+            let j_hi = 0isize.max(((n as isize) - 1).min(at + 2)) as usize;
+            if j_lo <= j_hi {
+                let mut peak = 0.0f32;
+                if let Some(win) = low.get(j_lo..=j_hi) {
+                    for &v in win {
+                        peak = peak.max(v);
+                    }
+                }
+                bar[kb % 4] += peak as f64;
+            }
         }
-        bar[kb % 4] += peak as f64;
         kb += 1;
     }
     let mut down = 0usize;
@@ -282,16 +351,22 @@ pub fn analyze_slices(
     }
     let first = best_phase + (down as f64) * period;
 
-    let beats = (((n as f64) - first) / period).floor().max(0.0) as usize;
+    let beats = (((n as f64) - first) / period).floor().max(0.0).min(8192.0) as usize;
     let mut levels = Vec::with_capacity(beats);
     for b in 0..beats {
-        let from = 0isize.max((first + (b as f64) * period).round() as isize) as usize;
-        let to = (n as isize).min((first + ((b + 1) as f64) * period).round() as isize).max(0) as usize;
+        let f_pos = (first + (b as f64) * period).round();
+        let t_pos = (first + ((b + 1) as f64) * period).round();
+        let from = (0isize.max(f_pos as isize) as usize).min(n);
+        let to = ((n as isize).min(t_pos as isize).max(0) as usize).min(n);
         let mut power = 0.0f64;
-        for j in from..to {
-            power += (level[j] as f64).exp();
+        if from < to {
+            if let Some(win) = level.get(from..to) {
+                for &v in win {
+                    power += (v as f64).exp();
+                }
+            }
         }
-        levels.push(if to > from {
+        levels.push(if to > from && power > 0.0 {
             (power / ((to - from) as f64)).ln()
         } else {
             -16.0

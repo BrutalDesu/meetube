@@ -7,6 +7,7 @@ use jni::JNIEnv;
 
 use crate::autoeq::{filter_indices, parse_index_markdown, AutoEqEntry};
 use crate::beats::{is_global_beats_active, set_global_beats_active, OnsetsTracker};
+use crate::engine::MasterChainProcessor;
 use crate::eq::{BandSpec, FilterType, ParametricEqProcessor, ParametricEqProfile};
 use crate::spatial::SpatialProcessor;
 use crate::spectrum::{
@@ -2004,4 +2005,219 @@ pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeExtractAu
         Ok(arr) => arr.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
+}
+
+// =========================================================================
+// Media3 AudioTrack Master DSP Chain (BS2B + IR Convolver + LUFS)
+// =========================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterCreate(
+    _env: JNIEnv,
+    _class: JClass,
+    sample_rate: jint,
+    channels: jint,
+) -> jlong {
+    Box::into_raw(Box::new(MasterChainProcessor::new(sample_rate, channels))) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterDestroy(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        unsafe {
+            drop(Box::from_raw(handle as *mut MasterChainProcessor));
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterConfigure(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    sample_rate: jint,
+    channels: jint,
+) {
+    if handle != 0 {
+        let proc = unsafe { &mut *(handle as *mut MasterChainProcessor) };
+        proc.configure(sample_rate, channels);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterReset(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        let proc = unsafe { &mut *(handle as *mut MasterChainProcessor) };
+        proc.reset();
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterSetBs2b(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    mode: jint,
+) {
+    if handle != 0 {
+        let proc = unsafe { &mut *(handle as *mut MasterChainProcessor) };
+        proc.set_bs2b(Bs2bMode::from_i32(mode));
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterSetLufs(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    enabled: jboolean,
+    target_lufs: jdouble,
+) {
+    if handle != 0 {
+        let proc = unsafe { &mut *(handle as *mut MasterChainProcessor) };
+        proc.set_lufs(enabled == JNI_TRUE, target_lufs);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterLoadIrWav(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    wav_bytes: JByteArray,
+) -> jboolean {
+    if handle == 0 {
+        return JNI_FALSE;
+    }
+    let Ok(bytes) = env.convert_byte_array(&wav_bytes) else {
+        return JNI_FALSE;
+    };
+    let proc = unsafe { &mut *(handle as *mut MasterChainProcessor) };
+    if proc.load_ir_wav(&bytes) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterSetIrParams(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    enabled: jboolean,
+    wet_mix: jdouble,
+) {
+    if handle != 0 {
+        let proc = unsafe { &mut *(handle as *mut MasterChainProcessor) };
+        proc.set_ir_params(enabled == JNI_TRUE, wet_mix);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterClearIr(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        let proc = unsafe { &mut *(handle as *mut MasterChainProcessor) };
+        proc.clear_ir();
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterProcessDirect(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    input: JByteBuffer,
+    in_pos: jint,
+    in_len: jint,
+    output: JByteBuffer,
+    out_pos: jint,
+    out_cap: jint,
+    is_float: jboolean,
+) -> jint {
+    if handle == 0 || in_pos < 0 || in_len <= 0 || out_pos < 0 || out_cap < in_len {
+        return 0;
+    }
+    let Ok(in_ptr) = env.get_direct_buffer_address(&input) else {
+        return -1;
+    };
+    let Ok(in_total) = env.get_direct_buffer_capacity(&input) else {
+        return -1;
+    };
+    let Ok(out_ptr) = env.get_direct_buffer_address(&output) else {
+        return -1;
+    };
+    let Ok(out_total) = env.get_direct_buffer_capacity(&output) else {
+        return -1;
+    };
+    let in_start = in_pos as usize;
+    let in_len_u = in_len as usize;
+    let out_start = out_pos as usize;
+    let out_cap_u = out_cap as usize;
+    if in_start.saturating_add(in_len_u) > in_total || out_start.saturating_add(out_cap_u) > out_total
+    {
+        return -1;
+    }
+    let in_slice = unsafe { std::slice::from_raw_parts(in_ptr.add(in_start), in_len_u) };
+    let out_slice = unsafe { std::slice::from_raw_parts_mut(out_ptr.add(out_start), out_cap_u) };
+    let proc = unsafe { &mut *(handle as *mut MasterChainProcessor) };
+    let written = if is_float == JNI_TRUE {
+        proc.process_f32_bytes(in_slice, out_slice)
+    } else {
+        proc.process_i16_bytes(in_slice, out_slice)
+    };
+    written as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_newtube_mobile_dsp_MeetubeNative_nativeMasterProcessBytes(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    input: JByteArray,
+    in_len: jint,
+    output: JByteArray,
+    is_float: jboolean,
+) -> jint {
+    if handle == 0 || in_len <= 0 {
+        return 0;
+    }
+    let in_len_u = in_len as usize;
+    let Ok(in_vec) = env.convert_byte_array(&input) else {
+        return 0;
+    };
+    if in_vec.len() < in_len_u {
+        return 0;
+    }
+    let Ok(out_len) = env.get_array_length(&output) else {
+        return 0;
+    };
+    if (out_len as usize) < in_len_u {
+        return 0;
+    }
+    let mut out_vec = vec![0u8; in_len_u];
+    let proc = unsafe { &mut *(handle as *mut MasterChainProcessor) };
+    let written = if is_float == JNI_TRUE {
+        proc.process_f32_bytes(&in_vec[..in_len_u], &mut out_vec)
+    } else {
+        proc.process_i16_bytes(&in_vec[..in_len_u], &mut out_vec)
+    };
+    if written > 0 {
+        let signed: &[i8] =
+            unsafe { std::slice::from_raw_parts(out_vec.as_ptr() as *const i8, written) };
+        let _ = env.set_byte_array_region(&output, 0, signed);
+    }
+    written as jint
 }
